@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "1.1.0",
+  "engine": "Rocket-engine",
+  "mode": "LOCAL_PC_ONLY",
+  "hostScope": "local-workstation",
+  "cloudAutoConnect": false,
+  "zeroExternalApis": true,
+  "externalCloudApisRemoved": true,
+  "deviceAuthorizationPolicy": {
+    "authorizedDevicesOnly": true,
+    "allowMockOrUnapprovedDevices": false,
+    "requireExplicitUserConfirmation": true,
+    "blockedDeviceIdentifiers": ["Motorola", "motorola", "moto"],
+    "registeredDevices": [
+      {
+        "id": "local-pc-primary",
+        "label": "Local PC Workstation",
+        "scope": "localhost",
+        "transport": "local_sqlite_wal"
+      }
+    ]
+  },
+  "sqliteWal": {
+    "runtimePath": "%APPDATA%\\Rocket-engine\\rocket_engine_telemetry.db",
+    "walFilePath": "%APPDATA%\\Rocket-engine\\rocket_engine_telemetry.db-wal",
+    "shmFilePath": "%APPDATA%\\Rocket-engine\\rocket_engine_telemetry.db-shm",
+    "journalMode": "WAL",
+    "synchronous": "NORMAL",
+    "pageSizeBytes": 4096,
+    "autoCheckpointPages": 256,
+    "autoCheckpointThresholdKb": 1024,
+    "maxRecommendedWalKb": 2048
+  }
+}

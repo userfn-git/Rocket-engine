@@ -1,6 +1,6 @@
 import { PhysicsConfig } from '../types/engine';
 import { CLASSIC_ESPORTS_PHYSICS_CONFIG, UNREAL_SYMMETRIC_PHYSICS_CONFIG } from '../data/initialData';
-import { isTauriDesktop, loadNativePresets, saveNativePresets } from '../services/gemini';
+import { isTauriDesktop, loadNativePresets, saveNativePresets } from '../services/tauriRuntime';
 
 export interface PhysicsPreset {
   id: string;

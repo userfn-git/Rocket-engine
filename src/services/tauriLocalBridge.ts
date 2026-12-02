@@ -4,10 +4,10 @@
  *
  * Enforces strict isolation: Tauri is preserved without being deleted,
  * and a synchronized link is established between Localhost (Windows 11 browser/local runtime)
- * and Tauri Desktop runtime (rl-pro-master-engine.exe).
+ * and Tauri Desktop runtime (Rocket-engine.exe).
  */
 
-import { isTauriDesktop } from './gemini';
+import { isTauriDesktop } from './tauriRuntime';
 import { PhysicsConfig, KeyBinding } from '../types/engine';
 import { getAuditLog, recordAuditEntry } from '../utils/engineAuditLog';
 
@@ -63,7 +63,7 @@ export function getBridgeDiagnostics(): BridgeDiagnostics {
     isServerlessLocal: true,
     telemetryRelayStatus: 'ONLINE_STANDALONE',
     databasePath: isTauriDesktop() 
-      ? '%APPDATA%\\FNProMasterEngine\\fnpro_telemetry.db' 
+      ? '%APPDATA%\\Rocket-engine\\rocket_engine_telemetry.db' 
       : 'Localhost In-Memory SQLite WAL (localStorage / IndexedDB)',
     gamepadCount,
     pollingHz: 1000,
@@ -75,22 +75,22 @@ export function getBridgeDiagnostics(): BridgeDiagnostics {
  * Dispatches a hardware calibration command across the dual bridge
  */
 export async function dispatchHardwareCommand(
-  command: 'APPLY_1000HZ_REGISTRY' | 'DEPLOY_GHUB_LUA' | 'INJECT_DIRECTINPUT_QUEUE',
+  command: 'APPLY_1000HZ_REGISTRY' | 'DEPLOY_GHUB_LUA' | 'INJECT_DIRECTINPUT_QUEUE' | 'RUN_BUILD_WINDOWS_EXE',
   payload?: any
 ): Promise<{ success: boolean; message: string; channel: 'TAURI_IPC' | 'LOCALHOST_MEMORY' }> {
   // If running in Tauri Desktop environment
   if (isTauriDesktop()) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      if (command === 'APPLY_1000HZ_REGISTRY') {
-        await invoke('run_powershell_admin_script', {
-          script: `New-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\kbdclass\\Parameters" -Name "KeyboardDataQueueSize" -Value 256 -PropertyType DWord -Force; New-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\kbdclass\\Parameters" -Name "PollStatusIterations" -Value 1 -PropertyType DWord -Force`
+      if (command === 'RUN_BUILD_WINDOWS_EXE') {
+        const res = await invoke<string>('run_build_windows_exe', {
+          launchExe: Boolean(payload?.launchExe ?? true),
         });
-        return { success: true, message: 'Injected via Native Tauri Windows 11 Registry IPC', channel: 'TAURI_IPC' };
+        return { success: true, message: res || 'Dispatched ClassicPro.ps1 natively', channel: 'TAURI_IPC' };
       }
       if (command === 'DEPLOY_GHUB_LUA') {
-        const res = await invoke<any>('deploy_ghub_script_native', { luaScriptContent: payload?.script || '' });
-        return { success: true, message: `Deployed to G-HUB: ${res?.script_file || 'OK'}`, channel: 'TAURI_IPC' };
+        const res = await invoke<any>('deploy_ghub_lua_uuid', { scriptContent: payload?.script || '' });
+        return { success: true, message: `Deployed to Logitech (LGHUB): ${res?.script_file || 'OK'}`, channel: 'TAURI_IPC' };
       }
     } catch (e: unknown) {
       console.warn('Tauri IPC call failed, falling back to localhost bridge:', e);
@@ -99,7 +99,6 @@ export async function dispatchHardwareCommand(
 
   // Running on Localhost (Windows 11 standalone / Web)
   if (command === 'APPLY_1000HZ_REGISTRY') {
-    // Generate .reg file for user on localhost
     const regContent = `Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\kbdclass\\Parameters]\r\n"KeyboardDataQueueSize"=dword:00000100\r\n"PollStatusIterations"=dword:00000001\r\n`;
     const blob = new Blob([regContent], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
@@ -119,12 +118,12 @@ export async function dispatchHardwareCommand(
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'RL_Master_Engine_Logitech_GHUB.lua';
+    a.download = 'RL_Master_Engine_Logitech_LGHUB.lua';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    return { success: true, message: 'Saved G-HUB Lua script to localhost memory buffer', channel: 'LOCALHOST_MEMORY' };
+    return { success: true, message: 'Saved Logitech (LGHUB) Lua script locally', channel: 'LOCALHOST_MEMORY' };
   }
 
   return { success: true, message: 'Command processed through localhost loop', channel: 'LOCALHOST_MEMORY' };
@@ -140,13 +139,16 @@ export function generateStandalonePackagingBundle(): {
   instructionsEn: string;
 } {
   const buildPs1 = String.raw`# Rocket League Professional Master Engine - Windows 11 Standalone EXE Builder
-# Pure PowerShell packager (replaces legacy .bat scripts and cleans stale build_windows_exe*.bat copies)
+# Pure PowerShell packager (all 6 lines unified, MSVC auto-bootstrap, Tauri v2 target path fix, Logitech LED SDK DLL staging)
 
 [CmdletBinding()]
 param(
     [string]$ProjectPath = "",
+    [string]$LogitechSdkPath = "",
     [switch]$Quiet = $false,
-    [switch]$SkipCleanupBat = $false
+    [switch]$SkipCleanupBat = $false,
+    [switch]$SkipNpmInstall = $false,
+    [switch]$LaunchExe = $false
 )
 
 $script:QuietMode = [bool]$Quiet
@@ -208,7 +210,7 @@ function Refresh-ToolchainPath([string]$RootDir) {
         "$env:USERPROFILE\.cargo\bin",
         "$env:ProgramFiles\nodejs",
         "$env:LOCALAPPDATA\Programs\nodejs",
-        "$env:LOCALAPPDATA\FNProNode",
+        "$env:LOCALAPPDATA\Rocket-engine",
         "D:\Program Files\nodejs",
         "D:\nodejs",
         (Join-Path $RootDir ".tools\nodejs")
@@ -222,6 +224,78 @@ function Refresh-ToolchainPath([string]$RootDir) {
     $env:Path = ($merged -join ';')
 }
 
+function Initialize-MsvcToolchain {
+    if ((Get-Command "cl.exe" -ErrorAction SilentlyContinue) -and (Get-Command "link.exe" -ErrorAction SilentlyContinue)) {
+        Log-Message "INFO" "MSVC toolchain already active in PATH."
+        return
+    }
+
+    $pf86 = [Environment]::GetFolderPath("ProgramFilesX86")
+    $vswhere = Join-Path $pf86 "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path -LiteralPath $vswhere)) {
+        Log-Message "WARN" "vswhere.exe not found; continuing with existing system linker environment."
+        return
+    }
+
+    $vcPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (-not $vcPath) {
+        throw "Visual Studio C++ Build Tools (x64) were not detected. Install 'Desktop development with C++' workload first."
+    }
+
+    $vcvars = Join-Path $vcPath "VC\Auxiliary\Build\vcvars64.bat"
+    if (Test-Path -LiteralPath $vcvars) {
+        Log-Message "INFO" "Loading Visual Studio x64 MSVC environment from $vcvars..."
+        $q = [char]34
+        $cmdLine = $q + $vcvars + $q + " >nul && set"
+        $envLines = & cmd.exe /d /s /c $cmdLine
+        foreach ($line in $envLines) {
+            $eqIdx = $line.IndexOf('=')
+            if ($eqIdx -gt 0) {
+                $name = $line.Substring(0, $eqIdx)
+                $val  = $line.Substring($eqIdx + 1)
+                if ($name -and -not $name.StartsWith('=')) {
+                    [Environment]::SetEnvironmentVariable($name, $val, "Process")
+                }
+            }
+        }
+    }
+}
+
+function Ensure-TauriBuildPrereqs([string]$RootDir) {
+    $tauriDir = Join-Path $RootDir "src-tauri"
+    $buildRs = Join-Path $tauriDir "build.rs"
+    if (-not (Test-Path -LiteralPath $buildRs)) {
+        Log-Message "WARN" "src-tauri\build.rs was missing; regenerating standard Tauri v2 build script."
+        @("fn main() {", "    tauri_build::build()", "}") | Set-Content -LiteralPath $buildRs -Encoding UTF8
+    }
+
+    $iconPath = Join-Path $tauriDir "icons\icon.ico"
+    if (-not (Test-Path -LiteralPath $iconPath)) {
+        Log-Message "WARN" "src-tauri\icons\icon.ico missing; verify icon assets before MSI/NSIS signing."
+    } else {
+        $bytes = [System.IO.File]::ReadAllBytes($iconPath)
+        if ($bytes.Length -lt 4 -or $bytes[0] -ne 0 -or $bytes[1] -ne 0 -or $bytes[2] -ne 1 -or $bytes[3] -ne 0) {
+            Log-Message "WARN" "icon.ico had non-binary/corrupt header; decoding base64 payload if applicable."
+            try {
+                $rawText = ([System.Text.Encoding]::UTF8.GetString($bytes)).Trim()
+                $decoded = [Convert]::FromBase64String($rawText)
+                if ($decoded.Length -ge 4 -and $decoded[0] -eq 0 -and $decoded[2] -eq 1) {
+                    [System.IO.File]::WriteAllBytes($iconPath, $decoded)
+                    Log-Message "INFO" "Repaired binary src-tauri\icons\icon.ico header automatically."
+                }
+            } catch {
+                Log-Message "WARN" "Could not auto-decode icon.ico; continuing."
+            }
+        }
+    }
+
+    $wv2Key = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    $wv2UserKey = "HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    if (-not (Test-Path -LiteralPath $wv2Key) -and -not (Test-Path -LiteralPath $wv2UserKey)) {
+        Log-Message "WARN" "Microsoft Edge WebView2 Runtime not detected in registry. Install Evergreen WebView2 Runtime to run the EXE on Windows 11."
+    }
+}
+
 function Resolve-ProjectRoot([string]$Requested) {
     $candidates = New-Object System.Collections.Generic.List[string]
     if ($Requested -and $Requested.Trim() -ne "") { $candidates.Add($Requested.Trim().Trim('"')) }
@@ -229,8 +303,10 @@ function Resolve-ProjectRoot([string]$Requested) {
     $candidates.Add((Get-Location).Path)
 
     foreach ($scope in @("Process", "User", "Machine")) {
-        $envHome = [Environment]::GetEnvironmentVariable("FNPRO_ENGINE_HOME", $scope)
-        if ($envHome) { $candidates.Add($envHome.Trim().Trim('"')) }
+        foreach ($varName in @("ROCKET_ENGINE_HOME", "FNPRO_ENGINE_HOME")) {
+            $envHome = [Environment]::GetEnvironmentVariable($varName, $scope)
+            if ($envHome) { $candidates.Add($envHome.Trim().Trim('"')) }
+        }
     }
 
     foreach ($dir in ($candidates | Select-Object -Unique)) {
@@ -266,7 +342,7 @@ function Resolve-ProjectRoot([string]$Requested) {
             Where-Object { $_.Name -like "*Master*Engine*.zip" -or $_.Name -like "*Rocket*engine*.zip" -or $_.Name -like "*FNPro*.zip" } |
             Select-Object -First 1
         if ($zip) {
-            $extractDir = Join-Path $PSScriptRoot "FNProMasterEngine"
+            $extractDir = Join-Path $PSScriptRoot "Rocket-engine"
             Log-Message "INFO" "Extracting archive $($zip.FullName) into $extractDir..."
             Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extractDir -Force
             if ((Test-Path -LiteralPath (Join-Path $extractDir "package.json")) -and
@@ -280,11 +356,115 @@ function Resolve-ProjectRoot([string]$Requested) {
         }
     }
 
-    throw "Could not locate package.json and src-tauri\tauri.conf.json. Extract the full ZIP kit or set FNPRO_ENGINE_HOME via install_dependencies.ps1."
+    throw "Could not locate package.json and src-tauri\tauri.conf.json. Extract the full ZIP kit or set ROCKET_ENGINE_HOME via install_dependencies.ps1."
+}
+
+function Resolve-BuiltExecutable([string]$RootDir) {
+    $candidates = @(
+        (Join-Path $RootDir "src-tauri\target\x86_64-pc-windows-msvc\release\Rocket-engine.exe"),
+        (Join-Path $RootDir "src-tauri\target\release\Rocket-engine.exe"),
+        (Join-Path $RootDir "src-tauri\target\x86_64-pc-windows-msvc\release\rl-pro-master-engine.exe"),
+        (Join-Path $RootDir "src-tauri\target\release\rl-pro-master-engine.exe"),
+        (Join-Path $RootDir "src-tauri\target\x86_64-pc-windows-msvc\release\Rocket League Professional Master Engine.exe"),
+        (Join-Path $RootDir "src-tauri\target\release\Rocket League Professional Master Engine.exe")
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+    return $null
+}
+
+function Stage-LogitechLedSdk([string]$RootDir, [string]$StageDir, [string]$ExplicitSdkPath) {
+    $dllCandidates = New-Object System.Collections.Generic.List[string]
+    if ($ExplicitSdkPath) {
+        $clean = $ExplicitSdkPath.Trim().Trim('"')
+        $dllCandidates.Add($clean)
+        $dllCandidates.Add((Join-Path $clean "Lib\GameEnginesWrapper\x64\LogitechLedEnginesWrapper.dll"))
+        $dllCandidates.Add((Join-Path $clean "x64\LogitechLedEnginesWrapper.dll"))
+        $dllCandidates.Add((Join-Path $clean "LogitechLedEnginesWrapper.dll"))
+    }
+    if ($env:FNPRO_LOGITECH_LED_SDK) {
+        $sdkEnv = $env:FNPRO_LOGITECH_LED_SDK.Trim().Trim('"')
+        $dllCandidates.Add((Join-Path $sdkEnv "Lib\GameEnginesWrapper\x64\LogitechLedEnginesWrapper.dll"))
+        $dllCandidates.Add((Join-Path $sdkEnv "LogitechLedEnginesWrapper.dll"))
+    }
+    $dllCandidates.Add((Join-Path $RootDir "sdk\LogitechLED\x64\LogitechLedEnginesWrapper.dll"))
+    $dllCandidates.Add((Join-Path $RootDir "logitech-led-sdk\x64\LogitechLedEnginesWrapper.dll"))
+    $dllCandidates.Add("$env:ProgramFiles\Logitech Gaming Software\SDK\LED\Lib\GameEnginesWrapper\x64\LogitechLedEnginesWrapper.dll")
+    $dllCandidates.Add("$env:ProgramFiles\LGHUB\sdk_legacy_led_x64.dll")
+
+    $foundDll = $dllCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+    if ($foundDll) {
+        $destDll = Join-Path $StageDir "LogitechLedEnginesWrapper.dll"
+        Copy-Item -LiteralPath $foundDll -Destination $destDll -Force
+        Log-Message "INFO" "Staged Logitech Gaming LED SDK x64 DLL next to EXE: $destDll"
+    } else {
+        Log-Message "INFO" "LogitechLedEnginesWrapper.dll not pre-installed locally (optional). Place x64 DLL next to dist-exe\Rocket-engine.exe for hardware LED hooks."
+    }
+
+    $sdkFolder = Join-Path $RootDir "logitech-led-sdk"
+    if (Test-Path -LiteralPath $sdkFolder) {
+        Copy-Item -LiteralPath $sdkFolder -Destination (Join-Path $StageDir "logitech-led-sdk") -Recurse -Force
+    }
+}
+
+function Invoke-ProZoneLutCompiler([string]$RootDir) {
+    Log-Message "INFO" "Compiling Pro Zone 256-LUT curve tables (C++ HPP, Lua 5.4, Rust/Tauri, JSON)..."
+    $compiledOk = $false
+    $nodeScript = Join-Path $RootDir "scripts\compile_pro_zone_lut.ts"
+    if (Test-Path -LiteralPath $nodeScript) {
+        $global:LASTEXITCODE = 0
+        & npm run compile:lut
+        if ($LASTEXITCODE -eq 0) {
+            $compiledOk = $true
+        } else {
+            Log-Message "WARN" "npm run compile:lut exited with code $LASTEXITCODE; attempting Python zone_compiler fallback..."
+        }
+    }
+    if (-not $compiledOk) {
+        $pyScript = Join-Path $RootDir "scripts\zone_compiler.py"
+        if (-not (Test-Path -LiteralPath $pyScript)) {
+            $pyScript = Join-Path $RootDir "public\assets\aistudio\zone_compiler_ddb97446.py"
+        }
+        if ((Test-Path -LiteralPath $pyScript) -and (Get-Command "python" -ErrorAction SilentlyContinue)) {
+            $global:LASTEXITCODE = 0
+            & python $pyScript --root $RootDir
+            if ($LASTEXITCODE -eq 0) { $compiledOk = $true }
+        }
+    }
+    if ($compiledOk) {
+        Log-Message "INFO" "Pro Zone 256-LUT artifacts synced for Web/Vite, C++, Lua, Rust/Tauri, and Windows EXE."
+    } else {
+        Log-Message "WARN" "Pro Zone 256-LUT pre-compile skipped; using bundled compiled LUT assets."
+    }
+}
+
+function Stage-ProZoneLutArtifacts([string]$RootDir, [string]$StageDir) {
+    $lutStageDir = Join-Path $StageDir "pro-zone-256-lut"
+    New-Item -ItemType Directory -Path $lutStageDir -Force | Out-Null
+    $lutFiles = @(
+        "io\compiled\zone_momentum.hpp",
+        "io\compiled\zone_momentum.lua",
+        "io\compiled\pro_zone_lut.rs",
+        "io\input\active_zone_input.json"
+    )
+    $copiedCount = 0
+    foreach ($rel in $lutFiles) {
+        $src = Join-Path $RootDir $rel
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $lutStageDir (Split-Path $src -Leaf)) -Force
+            $copiedCount++
+        }
+    }
+    if ($copiedCount -gt 0) {
+        Log-Message "INFO" "Staged $copiedCount Pro Zone 256-LUT artifacts into $lutStageDir"
+    }
 }
 
 try {
-    Log-Message "INFO" "Initializing Rocket League Professional Master Engine EXE packager..."
+    Log-Message "INFO" "Initializing Rocket League Professional Master Engine (All 6 Lines) Windows 11 EXE Packager..."
 
     if (-not $SkipCleanupBat) {
         Remove-ObsoleteBatchScripts @($PSScriptRoot, (Get-Location).Path, "$env:USERPROFILE\Downloads", "$env:USERPROFILE\Desktop")
@@ -292,14 +472,16 @@ try {
 
     $engineRoot = Resolve-ProjectRoot -Requested $ProjectPath
     Set-Location -LiteralPath $engineRoot
+    $env:ROCKET_ENGINE_HOME = $engineRoot
     $env:FNPRO_ENGINE_HOME = $engineRoot
+    [Environment]::SetEnvironmentVariable("ROCKET_ENGINE_HOME", $engineRoot, "User")
     [Environment]::SetEnvironmentVariable("FNPRO_ENGINE_HOME", $engineRoot, "User")
     Log-Message "INFO" "Project root locked: $engineRoot"
 
     Refresh-ToolchainPath -RootDir $engineRoot
     $env:NODE_ENV = $null
 
-    Log-Message "INFO" "[1/5] Verifying Node.js, npm, Rust, and MSVC toolchains..."
+    Log-Message "INFO" "[1/6] Verifying Node.js, npm, Rust, WebView2, and MSVC toolchains..."
     if (-not (Get-Command "node" -ErrorAction SilentlyContinue)) {
         throw "Node.js is not in PATH. Run .\install_dependencies.ps1 first."
     }
@@ -319,25 +501,35 @@ try {
         }
     }
 
-    $pf86 = [Environment]::GetFolderPath("ProgramFilesX86")
-    $vswhere = Join-Path $pf86 "Microsoft Visual Studio\Installer\vswhere.exe"
-    if (-not (Get-Command "cl" -ErrorAction SilentlyContinue)) {
-        if (Test-Path -LiteralPath $vswhere) {
-            $vcPath = & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-            if (-not $vcPath) {
-                throw "Visual Studio C++ Build Tools were not detected. Install C++ Desktop workload first."
+    Initialize-MsvcToolchain
+    Ensure-TauriBuildPrereqs -RootDir $engineRoot
+
+    if (-not $SkipNpmInstall -or -not (Test-Path -LiteralPath (Join-Path $engineRoot "node_modules"))) {
+        Log-Message "INFO" "[2/6] Installing Node dependencies (including Tauri v2 CLI and Vite)..."
+        $global:LASTEXITCODE = 0
+        & npm install --include=dev --no-audit --no-fund --loglevel=error
+        if ($LASTEXITCODE -ne 0) {
+            Log-Message "WARN" "Initial npm install failed; cleaning stale esbuild/lockfile and retrying..."
+            $staleEsbuild = Join-Path $engineRoot "node_modules\esbuild"
+            if (Test-Path -LiteralPath $staleEsbuild) {
+                Remove-Item -LiteralPath $staleEsbuild -Recurse -Force -ErrorAction SilentlyContinue
             }
-        } else {
-            Log-Message "WARN" "cl.exe and vswhere.exe not found in default paths; continuing build."
+            $global:LASTEXITCODE = 0
+            & npm install --include=dev --no-audit --no-fund --loglevel=error
+            if ($LASTEXITCODE -ne 0) {
+                Log-Message "WARN" "Retrying npm install with --legacy-peer-deps..."
+                $global:LASTEXITCODE = 0
+                & npm install --include=dev --legacy-peer-deps --no-audit --no-fund --loglevel=error
+                if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
+            }
         }
+    } else {
+        Log-Message "INFO" "[2/6] Skipping npm install (-SkipNpmInstall active)."
     }
 
-    Log-Message "INFO" "[2/5] Installing Node dependencies (including Tauri CLI and Vite)..."
-    $global:LASTEXITCODE = 0
-    & npm install --include=dev --no-audit --no-fund --loglevel=error
-    if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
+    Log-Message "INFO" "[3/6] Compiling Pro Zone 256-LUT, TypeScript verification, and frontend Vite build..."
+    Invoke-ProZoneLutCompiler -RootDir $engineRoot
 
-    Log-Message "INFO" "[3/5] Running TypeScript lint and frontend Vite build..."
     $global:LASTEXITCODE = 0
     & npm run lint
     if ($LASTEXITCODE -ne 0) { throw "TypeScript lint check failed." }
@@ -346,11 +538,12 @@ try {
     & npm run build
     if ($LASTEXITCODE -ne 0) { throw "Frontend Vite build failed." }
 
-    Log-Message "INFO" "[4/5] Compiling native Tauri v2 Windows 11 EXE and installers..."
-    if (Test-Path -LiteralPath (Join-Path $engineRoot "node_modules\.bin\tauri.cmd")) {
+    Log-Message "INFO" "[4/6] Compiling native Tauri v2 Windows 11 EXE (x86_64-pc-windows-msvc)..."
+    $localTauriCmd = Join-Path $engineRoot "node_modules\.bin\tauri.cmd"
+    if (Test-Path -LiteralPath $localTauriCmd) {
         $global:LASTEXITCODE = 0
         & npx tauri build --target x86_64-pc-windows-msvc
-        if ($LASTEXITCODE -ne 0) { throw "Tauri CLI build failed." }
+        if ($LASTEXITCODE -ne 0) { throw "Tauri CLI build failed with exit code $LASTEXITCODE." }
     } else {
         $global:LASTEXITCODE = 0
         & cargo tauri --version *> $null
@@ -360,20 +553,64 @@ try {
         Push-Location (Join-Path $engineRoot "src-tauri")
         try {
             $global:LASTEXITCODE = 0
-            & cargo tauri build
+            & cargo tauri build --target x86_64-pc-windows-msvc
             if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed with exit code $LASTEXITCODE." }
         } finally {
             Pop-Location
         }
     }
 
-    Log-Message "INFO" "[5/5] Verifying compiled Windows 11 binaries..."
-    $outExe = Join-Path $engineRoot "src-tauri\target\release\rl-pro-master-engine.exe"
-    if (-not (Test-Path -LiteralPath $outExe)) {
-        throw "Expected executable not found at $outExe"
+    Log-Message "INFO" "[5/6] Resolving compiled Windows 11 executable and installers..."
+    $builtExe = Resolve-BuiltExecutable -RootDir $engineRoot
+    if (-not $builtExe) {
+        throw "Expected executable not found under src-tauri\target\x86_64-pc-windows-msvc\release or src-tauri\target\release."
     }
 
-    Log-Message "INFO" "Windows 11 standalone EXE compiled successfully: $outExe"
+    Log-Message "INFO" "[6/6] Staging portable EXE bundle into dist-exe\ (including Logitech LED SDK & profiles)..."
+    $stageDir = Join-Path $engineRoot "dist-exe"
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+    $stagedExe = Join-Path $stageDir "Rocket-engine.exe"
+    Copy-Item -LiteralPath $builtExe -Destination $stagedExe -Force
+
+    # Keep canonical src-tauri\target\release\Rocket-engine.exe mirrored for Rocket-engine.psm1 compatibility
+    $canonicalReleaseDir = Join-Path $engineRoot "src-tauri\target\release"
+    $canonicalReleaseExe = Join-Path $canonicalReleaseDir "Rocket-engine.exe"
+    if ($builtExe -ne $canonicalReleaseExe) {
+        New-Item -ItemType Directory -Path $canonicalReleaseDir -Force | Out-Null
+        Copy-Item -LiteralPath $builtExe -Destination $canonicalReleaseExe -Force
+    }
+
+    foreach ($asset in @("unified_master_profile.json", "TAInput.ini", "RL_Master_Engine_Logitech_LGHUB.lua", "AppxManifest.xml")) {
+        $srcAsset = Join-Path $engineRoot $asset
+        if (Test-Path -LiteralPath $srcAsset) {
+            Copy-Item -LiteralPath $srcAsset -Destination (Join-Path $stageDir $asset) -Force
+        }
+    }
+
+    $installersDir = Join-Path $stageDir "installers"
+    foreach ($bundleRoot in @(
+        (Join-Path $engineRoot "src-tauri\target\x86_64-pc-windows-msvc\release\bundle"),
+        (Join-Path $engineRoot "src-tauri\target\release\bundle")
+    )) {
+        if (Test-Path -LiteralPath $bundleRoot) {
+            $installers = Get-ChildItem -LiteralPath $bundleRoot -Recurse -File -Include "*.exe", "*.msi" -ErrorAction SilentlyContinue
+            foreach ($inst in $installers) {
+                New-Item -ItemType Directory -Path $installersDir -Force | Out-Null
+                Copy-Item -LiteralPath $inst.FullName -Destination (Join-Path $installersDir $inst.Name) -Force
+            }
+        }
+    }
+
+    Stage-LogitechLedSdk -RootDir $engineRoot -StageDir $stageDir -ExplicitSdkPath $LogitechSdkPath
+    Stage-ProZoneLutArtifacts -RootDir $engineRoot -StageDir $stageDir
+
+    Log-Message "INFO" "Windows 11 standalone EXE ready: $stagedExe"
+    Log-Message "INFO" "Canonical Tauri binary mirrored: $canonicalReleaseExe"
+
+    if ($LaunchExe) {
+        Log-Message "INFO" "Launching compiled app: $stagedExe"
+        Start-Process -FilePath $stagedExe -WorkingDirectory $stageDir
+    }
 } catch {
     Log-Message "ERROR" $_.Exception.Message
     exit 1
@@ -384,19 +621,19 @@ try {
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
-  <Identity Name="RocketLeagueProfessionalMasterEngine"
-            Publisher="CN=FNProEsports, O=FNPro, L=Riyadh, C=SA"
+  <Identity Name="Rocket-engine"
+            Publisher="CN=RocketEngine, O=Rocket-engine, L=Riyadh, C=SA"
             Version="2.0.0.0"
             ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Rocket League Professional Master Engine</DisplayName>
-    <PublisherDisplayName>FNPro Esports Studio</PublisherDisplayName>
+    <DisplayName>Rocket-engine</DisplayName>
+    <PublisherDisplayName>Rocket-engine Studio</PublisherDisplayName>
     <Logo>icons\\128x128.png</Logo>
-    <Description>High-performance Esports Physics Engine, DirectInput 1000Hz keybind layer, and TAInput.ini generator for Rocket League.</Description>
+    <Description>Rocket-engine high-performance Esports Physics Engine, DirectInput 1000Hz keybind layer, Pro Zone 256-LUT compiler, Logitech LED SDK bridge, and TAInput.ini generator.</Description>
   </Properties>
   <Applications>
-    <Application Id="RLProMasterEngine" Executable="rl-pro-master-engine.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Rocket League Professional Master Engine"
+    <Application Id="RocketEngineApp" Executable="Rocket-engine.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Rocket-engine"
                           Description="Esports Physics & Input Engine"
                           BackgroundColor="#040711"
                           Square150x150Logo="icons\\128x128.png"
@@ -406,21 +643,23 @@ try {
 </Package>
 `;
 
-  const instructionsAr = `طريقة بناء وتصدير برنامج EXE متكامل لويندوز 11 ومايكروسوفت ستور:
-1. قم بفك ضغط ملفات المشروع على جهاز ويندوز 11 الخاص بك.
-2. شغّل ملف build_windows_exe.ps1 عبر PowerShell بصلاحيات المسؤول (تم إلغاء ملفات .bat المكررة مثل build_windows_exe (2).bat تلقائياً).
-3. سيقوم البرنامج تلقائيًا بتجميع كود الواجهة عبر Vite وبناء ملف EXE ونواة Tauri 2.0 في المجلد:
-   src-tauri\\target\\release\\rl-pro-master-engine.exe
-4. لرفعه على Microsoft Store، استخدم ملف AppxManifest.xml وأداة Windows SDK MSIX Packager.
-5. البرنامج يعمل محلياً 100% على اللوكال هوست بدون أي سيرفرات خارجية.`;
+  const instructionsAr = `طريقة بناء وتشغيل برنامج Rocket-engine.exe لويندوز 11 (خط موحد يشمل src و src-tauri و 256-LUT و Logitech LED SDK):
+1. قم بتحميل حزمة البناء الموحدة (.zip) وفك الضغط على ويندوز 11.
+2. شغّل الأمر التالي في PowerShell داخل مجلد المشروع:
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\\ClassicPro.ps1 -LaunchExe
+3. يقوم ClassicPro.ps1 تلقائياً بتحميل بيئة MSVC (vcvars64)، وترجمة Pro Zone 256-LUT، والتحقق من src-tauri\\build.rs والأيقونات، وبناء الواجهة ونواة Tauri v2 (x86_64-pc-windows-msvc)، ثم تجهيز ملف EXE الجاهز للتشغيل في:
+   dist-exe\\Rocket-engine.exe
+4. يتم نسخ حزمة Logitech LED SDK ومخرجات Pro Zone 256-LUT تلقائياً بجانب ملف EXE.
+5. لرفعه على Microsoft Store، استخدم ملف AppxManifest.xml مع Windows App SDK MSIX Packager.`;
 
-  const instructionsEn = `How to build and export the standalone Windows 11 EXE for Microsoft Store:
-1. Extract the project files onto your Windows 11 PC.
-2. Run build_windows_exe.ps1 in PowerShell with administrator privileges (duplicate .bat files such as build_windows_exe (2).bat are removed automatically).
-3. The script compiles the React bundle and native Tauri v2 Rust executable to:
-   src-tauri\\target\\release\\rl-pro-master-engine.exe
-4. For Microsoft Store submission, package with AppxManifest.xml via Windows App SDK MSIX Packager.
-5. The application operates 100% locally on localhost without remote servers.`;
+  const instructionsEn = `How to build and launch standalone Rocket-engine.exe on Windows 11 (unified one-line src + src-tauri + 256-LUT + Logitech LED SDK):
+1. Download the unified Rocket-engine EXE Build Kit (.zip) and extract it on Windows 11.
+2. Run this PowerShell command inside the extracted folder:
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\\ClassicPro.ps1 -LaunchExe
+3. ClassicPro.ps1 automatically initializes MSVC (vcvars64), compiles Pro Zone 256-LUT, verifies src-tauri\\build.rs and icons, builds the React/Vite bundle and Tauri v2 binary (x86_64-pc-windows-msvc), and stages the portable executable at:
+   dist-exe\\Rocket-engine.exe
+4. Logitech Gaming LED SDK wrappers and Pro Zone 256-LUT artifacts are staged directly next to the EXE.
+5. For Microsoft Store submission, package AppxManifest.xml using the Windows App SDK MSIX Packager.`;
 
   return {
     buildPs1,

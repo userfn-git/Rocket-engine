@@ -1,12 +1,93 @@
 /**
- * Logitech G-HUB Mandatory Directory Configuration & Windows Batch Generator
- * Enforces mandatory directory selection to ensure backend .bat scripts execute cleanly without path errors.
+ * Logitech Hardware & LGHUB Script Synchronization Configuration
+ * Targets Logitech Gaming Software / Logitech G HUB peripheral drivers (%LOCALAPPDATA%\LGHUB\scripts),
+ * completely separate from Google's terminal platform ("GHub").
  */
 
 import { recordAuditEntry } from './engineAuditLog';
 
 export const STORAGE_KEY_GHUB_DIR = 'fnpro_ghub_mandatory_scripts_dir_v1';
+export const STORAGE_KEY_LOGITECH_SYNC = 'fnpro_logitech_hardware_sync_v2';
 export const DEFAULT_GHUB_SCRIPTS_DIR = '%LOCALAPPDATA%\\LGHUB\\scripts';
+
+export type LogitechPollingRateHz = 1000 | 2000 | 4000 | 8000;
+
+export interface LogitechDevicePreset {
+  id: string;
+  name: string;
+  categoryAr: string;
+  categoryEn: string;
+  maxPollingHz: LogitechPollingRateHz;
+  supportsOnboardMemory: boolean;
+  defaultLuaProfileName: string;
+}
+
+export interface LogitechSyncConfig {
+  vendor: 'Logitech';
+  driverSuite: 'Logitech G HUB (LGHUB)';
+  scriptsDirectory: string;
+  deviceId: string;
+  deviceName: string;
+  pollingRateHz: LogitechPollingRateHz;
+  luaHookEnabled: boolean;
+  autoSyncOnChange: boolean;
+  onboardMemoryMode: boolean;
+  gameProfileName: string;
+  lastSyncedAt: string;
+}
+
+export const LOGITECH_DEVICE_PRESETS: LogitechDevicePreset[] = [
+  {
+    id: 'logitech_g_pro_x_sl2',
+    name: 'Logitech G PRO X Superlight 2',
+    categoryAr: 'ماوس احترافي لاسلكي LIGHTSPEED',
+    categoryEn: 'LIGHTSPEED Pro Wireless Mouse',
+    maxPollingHz: 4000,
+    supportsOnboardMemory: true,
+    defaultLuaProfileName: 'RocketLeague_Logitech_ProX',
+  },
+  {
+    id: 'logitech_g502_x_plus',
+    name: 'Logitech G502 X Plus / Lightspeed',
+    categoryAr: 'ماوس متعدد أزرار G-Key للماكرو',
+    categoryEn: 'Multi-G-Key Macro Mouse',
+    maxPollingHz: 1000,
+    supportsOnboardMemory: true,
+    defaultLuaProfileName: 'RocketLeague_Logitech_G502X',
+  },
+  {
+    id: 'logitech_g_pro_x_60',
+    name: 'Logitech G PRO X 60 / TKL Rapid',
+    categoryAr: 'لوحة مفاتيح ميكانيكية احترافية KEYCONTROL',
+    categoryEn: 'Pro Mechanical Keyboard (KEYCONTROL)',
+    maxPollingHz: 1000,
+    supportsOnboardMemory: true,
+    defaultLuaProfileName: 'RocketLeague_Logitech_Pro60',
+  },
+  {
+    id: 'logitech_g915_x',
+    name: 'Logitech G915 X LIGHTSPEED',
+    categoryAr: 'لوحة مفاتيح بأزرار G1–G5 مخصصة',
+    categoryEn: 'Low-Profile G1–G5 Macro Keyboard',
+    maxPollingHz: 1000,
+    supportsOnboardMemory: true,
+    defaultLuaProfileName: 'RocketLeague_Logitech_G915X',
+  },
+];
+
+export const DEFAULT_LOGITECH_SYNC_CONFIG: LogitechSyncConfig = {
+  vendor: 'Logitech',
+  driverSuite: 'Logitech G HUB (LGHUB)',
+  scriptsDirectory: DEFAULT_GHUB_SCRIPTS_DIR,
+  deviceId: LOGITECH_DEVICE_PRESETS[0].id,
+  deviceName: LOGITECH_DEVICE_PRESETS[0].name,
+  pollingRateHz: 1000,
+  luaHookEnabled: true,
+  autoSyncOnChange: true,
+  onboardMemoryMode: false,
+  gameProfileName: 'RocketLeague_Logitech_ProX',
+  lastSyncedAt: new Date(0).toISOString(),
+};
 
 export interface GHubDirectoryPreset {
   id: string;
@@ -21,55 +102,54 @@ export interface GHubDirectoryPreset {
 export const GHUB_DIRECTORY_PRESETS: GHubDirectoryPreset[] = [
   {
     id: 'default_localappdata',
-    labelAr: 'المسار القياسي الافتراضي لـ G-HUB (%LOCALAPPDATA%)',
-    labelEn: 'Default G-HUB AppData Path (%LOCALAPPDATA%)',
+    labelAr: 'المسار القياسي لـ Logitech LGHUB (%LOCALAPPDATA%)',
+    labelEn: 'Default Logitech LGHUB AppData (%LOCALAPPDATA%)',
     path: '%LOCALAPPDATA%\\LGHUB\\scripts',
-    descAr: 'المسار القياسي الرسمي لبرنامج Logitech G HUB في بيئة Windows 10/11 للمستخدم الحالي.',
-    descEn: 'Official standard directory used by Logitech G HUB on Windows 10/11 for current user.',
+    descAr: 'المسار الرسمي لبرنامج عتاد Logitech (LGHUB) في نظام Windows 10/11 للمستخدم الحالي.',
+    descEn: 'Official standard directory used by Logitech G HUB hardware driver on Windows 10/11.',
     isRecommended: true,
   },
   {
     id: 'system_programdata',
-    labelAr: 'مسار النظام المشترك (C:\\ProgramData)',
-    labelEn: 'System Shared ProgramData (C:\\ProgramData)',
+    labelAr: 'مسار النظام المشترك لـ Logitech (C:\\ProgramData)',
+    labelEn: 'Logitech Shared ProgramData (C:\\ProgramData)',
     path: 'C:\\ProgramData\\LGHUB\\scripts',
-    descAr: 'مسار البيانات العامة للنظام، مفيد للأجهزة ذات الصلاحيات المشتركة أو الحسابات المتعددة.',
-    descEn: 'Shared system-wide ProgramData path, suitable for multi-user or elevated systems.',
+    descAr: 'مسار البيانات العامة للنظام لتعريفات Logitech للأجهزة متعددة الحسابات.',
+    descEn: 'Shared system-wide ProgramData path for Logitech hardware scripts.',
   },
   {
     id: 'explicit_userprofile',
-    labelAr: 'المسار الصريح لملف المستخدم (%USERPROFILE%)',
+    labelAr: 'المسار الصريح لمستخدم Windows (%USERPROFILE%)',
     labelEn: 'Explicit UserProfile AppData (%USERPROFILE%)',
     path: '%USERPROFILE%\\AppData\\Local\\LGHUB\\scripts',
-    descAr: 'مسار موسع صريح يعتمد على جذر مجلد المستخدم لتفادي أخطاء اختصارات المسارات البيئية.',
-    descEn: 'Explicit profile-based directory path avoiding environment variable aliasing issues.',
+    descAr: 'مسار صريح لسكريبتات Logitech لتفادي أخطاء اختصارات المتغيرات البيئية.',
+    descEn: 'Explicit profile-based Logitech scripts directory avoiding alias resolution issues.',
   },
   {
     id: 'program_files_install',
-    labelAr: 'مجلد تثبيت البرنامج الرئيسي (%ProgramFiles%)',
-    labelEn: 'Installation Directory (%ProgramFiles%)',
+    labelAr: 'مجلد تثبيت برنامج Logitech (%ProgramFiles%)',
+    labelEn: 'Logitech Program Files Directory (%ProgramFiles%)',
     path: '%ProgramFiles%\\LGHUB\\scripts',
-    descAr: 'المسار المباشر داخل مجلد التثبيت الرئيسي لبرنامج لوجيتك.',
-    descEn: 'Direct path inside the core 64-bit Program Files installation folder.',
+    descAr: 'المسار المباشر داخل مجلد التثبيت الرئيسي لبرنامج Logitech في ويندوز 64-بت.',
+    descEn: 'Direct path inside the core 64-bit Logitech installation folder.',
   }
 ];
 
 /**
- * Validates a candidate G-HUB scripts directory path.
+ * Validates a candidate Logitech LGHUB scripts directory path.
  * Checks for non-empty string, forbidden characters, and valid Windows path structure.
  */
 export function validateGHubDirectoryPath(rawPath: string): { isValid: boolean; errorAr?: string; errorEn?: string } {
   if (!rawPath || !rawPath.trim()) {
     return {
       isValid: false,
-      errorAr: 'مسار مجلد سكريبتات G-HUB إلزامي ولا يمكن تركه فارغاً.',
-      errorEn: 'G-HUB script directory path is mandatory and cannot be empty.'
+      errorAr: 'مسار مجلد سكريبتات Logitech (LGHUB) إلزامي ولا يمكن تركه فارغاً.',
+      errorEn: 'Logitech (LGHUB) script directory path is mandatory and cannot be empty.'
     };
   }
 
   const cleaned = rawPath.trim();
 
-  // Basic length check
   if (cleaned.length < 3) {
     return {
       isValid: false,
@@ -78,7 +158,6 @@ export function validateGHubDirectoryPath(rawPath: string): { isValid: boolean; 
     };
   }
 
-  // Check for illegal Windows filename characters (excluding % and : and \ which are valid in paths)
   const illegalChars = /[<>"|?*]/;
   if (illegalChars.test(cleaned)) {
     return {
@@ -88,7 +167,6 @@ export function validateGHubDirectoryPath(rawPath: string): { isValid: boolean; 
     };
   }
 
-  // Must begin with a drive letter, environment variable, or root backslash
   const validStart = /^([a-zA-Z]:\\|%[a-zA-Z0-9_()]+%|\\\\|\\)/i;
   if (!validStart.test(cleaned)) {
     return {
@@ -101,6 +179,8 @@ export function validateGHubDirectoryPath(rawPath: string): { isValid: boolean; 
   return { isValid: true };
 }
 
+export const validateLogitechDirectoryPath = validateGHubDirectoryPath;
+
 /**
  * Normalizes a Windows path by replacing forward slashes with backslashes
  * and trimming trailing slashes.
@@ -108,7 +188,6 @@ export function validateGHubDirectoryPath(rawPath: string): { isValid: boolean; 
 export function normalizeWindowsPath(path: string): string {
   if (!path) return DEFAULT_GHUB_SCRIPTS_DIR;
   let normalized = path.trim().replace(/\//g, '\\');
-  // Remove trailing backslash if not a root drive like C:\
   if (normalized.length > 3 && normalized.endsWith('\\')) {
     normalized = normalized.slice(0, -1);
   }
@@ -116,8 +195,7 @@ export function normalizeWindowsPath(path: string): string {
 }
 
 /**
- * Retrieves the currently active mandatory G-HUB script directory.
- * Falls back to DEFAULT_GHUB_SCRIPTS_DIR if not set.
+ * Retrieves the currently active mandatory Logitech (LGHUB) script directory.
  */
 export function getMandatoryGHubScriptDir(): string {
   if (typeof window !== 'undefined') {
@@ -130,54 +208,146 @@ export function getMandatoryGHubScriptDir(): string {
         }
       }
     } catch (e) {
-      console.warn('Could not read G-HUB directory from localStorage:', e);
+      console.warn('Could not read Logitech directory from localStorage:', e);
     }
   }
   return DEFAULT_GHUB_SCRIPTS_DIR;
 }
 
-/**
- * Sets and locks the mandatory G-HUB script directory.
- * Dispatches an event so all listening UI components update immediately.
- */
-export function setMandatoryGHubScriptDir(newPath: string): { success: boolean; error?: string } {
-  const validation = validateGHubDirectoryPath(newPath);
+export function getLogitechSyncConfig(): LogitechSyncConfig {
+  const activeDir = getMandatoryGHubScriptDir();
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_LOGITECH_SYNC);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<LogitechSyncConfig>;
+        const preset =
+          LOGITECH_DEVICE_PRESETS.find((d) => d.id === parsed.deviceId) ||
+          LOGITECH_DEVICE_PRESETS[0];
+        const validPoll: LogitechPollingRateHz =
+          parsed.pollingRateHz === 1000 ||
+          parsed.pollingRateHz === 2000 ||
+          parsed.pollingRateHz === 4000 ||
+          parsed.pollingRateHz === 8000
+            ? parsed.pollingRateHz
+            : 1000;
+        return {
+          vendor: 'Logitech',
+          driverSuite: 'Logitech G HUB (LGHUB)',
+          scriptsDirectory: activeDir,
+          deviceId: preset.id,
+          deviceName: preset.name,
+          pollingRateHz: validPoll,
+          luaHookEnabled: parsed.luaHookEnabled ?? true,
+          autoSyncOnChange: parsed.autoSyncOnChange ?? true,
+          onboardMemoryMode: parsed.onboardMemoryMode ?? false,
+          gameProfileName:
+            typeof parsed.gameProfileName === 'string' && parsed.gameProfileName.trim()
+              ? parsed.gameProfileName.trim()
+              : preset.defaultLuaProfileName,
+          lastSyncedAt:
+            typeof parsed.lastSyncedAt === 'string'
+              ? parsed.lastSyncedAt
+              : new Date().toISOString(),
+        };
+      }
+    } catch {
+      // Fall back to default
+    }
+  }
+  return {
+    ...DEFAULT_LOGITECH_SYNC_CONFIG,
+    scriptsDirectory: activeDir,
+  };
+}
+
+export function setLogitechSyncConfig(
+  patch: Partial<Omit<LogitechSyncConfig, 'vendor' | 'driverSuite'>>
+): { success: boolean; config?: LogitechSyncConfig; error?: string; errorAr?: string } {
+  const current = getLogitechSyncConfig();
+  const nextDir = patch.scriptsDirectory !== undefined ? patch.scriptsDirectory : current.scriptsDirectory;
+  const validation = validateGHubDirectoryPath(nextDir);
   if (!validation.isValid) {
-    return { success: false, error: validation.errorEn };
+    return { success: false, error: validation.errorEn, errorAr: validation.errorAr };
   }
 
-  const normalized = normalizeWindowsPath(newPath);
+  const normalizedDir = normalizeWindowsPath(nextDir);
+  const matchedPreset =
+    LOGITECH_DEVICE_PRESETS.find((d) => d.id === (patch.deviceId || current.deviceId)) ||
+    LOGITECH_DEVICE_PRESETS[0];
+
+  const nextConfig: LogitechSyncConfig = {
+    vendor: 'Logitech',
+    driverSuite: 'Logitech G HUB (LGHUB)',
+    scriptsDirectory: normalizedDir,
+    deviceId: matchedPreset.id,
+    deviceName: matchedPreset.name,
+    pollingRateHz: patch.pollingRateHz || current.pollingRateHz,
+    luaHookEnabled: patch.luaHookEnabled ?? current.luaHookEnabled,
+    autoSyncOnChange: patch.autoSyncOnChange ?? current.autoSyncOnChange,
+    onboardMemoryMode: patch.onboardMemoryMode ?? current.onboardMemoryMode,
+    gameProfileName:
+      patch.gameProfileName?.trim() || current.gameProfileName || matchedPreset.defaultLuaProfileName,
+    lastSyncedAt: new Date().toISOString(),
+  };
 
   if (typeof window !== 'undefined') {
     try {
-      const oldVal = localStorage.getItem(STORAGE_KEY_GHUB_DIR) || DEFAULT_GHUB_SCRIPTS_DIR;
-      localStorage.setItem(STORAGE_KEY_GHUB_DIR, normalized);
-      
-      // Dispatch custom event for real-time reactive sync
-      window.dispatchEvent(new CustomEvent('fnpro_ghub_dir_changed', { 
-        detail: { path: normalized } 
-      }));
+      const oldDir = localStorage.getItem(STORAGE_KEY_GHUB_DIR) || DEFAULT_GHUB_SCRIPTS_DIR;
+      localStorage.setItem(STORAGE_KEY_GHUB_DIR, normalizedDir);
+      localStorage.setItem(STORAGE_KEY_LOGITECH_SYNC, JSON.stringify(nextConfig));
 
-      // Record in audit log
+      window.dispatchEvent(
+        new CustomEvent('fnpro_ghub_dir_changed', {
+          detail: { path: normalizedDir, config: nextConfig },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent('fnpro_logitech_sync_changed', {
+          detail: nextConfig,
+        })
+      );
+
       recordAuditEntry({
         section: 'system',
-        sectionNameAr: 'إعدادات مسار مجلد G-HUB الإلزامي',
-        sectionNameEn: 'Mandatory G-HUB Directory Settings',
-        paramKey: 'GHUB_SCRIPTS_DIR',
-        paramLabelAr: 'مسار مجلد سكريبتات G-HUB',
-        paramLabelEn: 'G-HUB Scripts Directory Path',
-        oldValue: oldVal,
-        newValue: normalized,
-        changeType: 'param_tune'
+        sectionNameAr: 'إعدادات ومزامنة عتاد Logitech (LGHUB)',
+        sectionNameEn: 'Logitech Hardware (LGHUB) Sync Settings',
+        paramKey: 'LOGITECH_LGHUB_SYNC',
+        paramLabelAr: 'مزامنة Logitech والمسار الإلزامي',
+        paramLabelEn: 'Logitech Device & LGHUB Scripts Path',
+        oldValue: `${current.deviceName} · ${oldDir}`,
+        newValue: `${nextConfig.deviceName} · ${nextConfig.pollingRateHz}Hz · ${normalizedDir}`,
+        changeType: 'param_tune',
       });
-
-      return { success: true };
     } catch (e) {
       return { success: false, error: String(e) };
     }
   }
 
-  return { success: true };
+  return { success: true, config: nextConfig };
+}
+
+/**
+ * Sets and locks the mandatory Logitech (LGHUB) script directory.
+ * Dispatches reactive events so all synchronized hierarchical modules update immediately.
+ */
+export function setMandatoryGHubScriptDir(newPath: string): { success: boolean; error?: string } {
+  const res = setLogitechSyncConfig({ scriptsDirectory: newPath });
+  return { success: res.success, error: res.error };
+}
+
+export function resetLogitechSyncConfig(): LogitechSyncConfig {
+  const res = setLogitechSyncConfig({
+    scriptsDirectory: DEFAULT_GHUB_SCRIPTS_DIR,
+    deviceId: LOGITECH_DEVICE_PRESETS[0].id,
+    deviceName: LOGITECH_DEVICE_PRESETS[0].name,
+    pollingRateHz: 1000,
+    luaHookEnabled: true,
+    autoSyncOnChange: true,
+    onboardMemoryMode: false,
+    gameProfileName: LOGITECH_DEVICE_PRESETS[0].defaultLuaProfileName,
+  });
+  return res.config || { ...DEFAULT_LOGITECH_SYNC_CONFIG };
 }
 
 /**

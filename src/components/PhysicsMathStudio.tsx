@@ -44,7 +44,7 @@ import {
   deleteCustomPreset,
   syncPresetsWithNative 
 } from '../utils/physicsPresetLibrary';
-import { isTauriDesktop } from '../services/gemini';
+import { isTauriDesktop } from '../services/tauriRuntime';
 
 interface PhysicsMathStudioProps {
   config: PhysicsConfig;

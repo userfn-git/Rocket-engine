@@ -8,14 +8,21 @@ import tsconfigJsonRaw from '../../tsconfig.json?raw';
 import indexHtmlRaw from '../../index.html?raw';
 import readmeRaw from '../../README.md?raw';
 import architectureRaw from '../../ARCHITECTURE.md?raw';
-import psm1Raw from '../../FNProEngine.psm1?raw';
+import psm1Raw from '../../Rocket-engine.psm1?raw';
 import bootstrapperRaw from '../../install_dependencies.ps1?raw';
-import buildPs1Raw from '../../build_windows_exe.ps1?raw';
+import buildPs1Raw from '../../ClassicPro.ps1?raw';
 import serverTsRaw from '../../server.ts?raw';
 import viteConfigRaw from '../../vite.config.ts?raw';
+import envExampleRaw from '../../.env.example?raw';
+import databaseManifestRaw from '../../database/manifest.json?raw';
+import databaseLocalEnvRaw from '../../database/local-env.json?raw';
+import databaseSqliteSchemaRaw from '../../database/sqlite_wal_schema.sql?raw';
+import compileProZoneLutScriptRaw from '../../scripts/compile_pro_zone_lut.ts?raw';
+import syncTauriMirrorScriptRaw from '../../scripts/sync_src_tauri_mirror.ts?raw';
 
 // Explicit Tauri v2 Rust backend production files
 import cargoTomlRaw from '../../src-tauri/Cargo.toml?raw';
+import tauriBuildRsRaw from '../../src-tauri/build.rs?raw';
 import tauriConfRaw from '../../src-tauri/tauri.conf.json?raw';
 import mainRsRaw from '../../src-tauri/src/main.rs?raw';
 import libRsRaw from '../../src-tauri/src/lib.rs?raw';
@@ -48,14 +55,21 @@ export function getAllProjectFiles(unifiedMasterProfileJson?: string): Record<st
   all['index.html'] = indexHtmlRaw;
   all['README.md'] = readmeRaw;
   all['ARCHITECTURE.md'] = architectureRaw;
-  all['FNProEngine.psm1'] = psm1Raw;
+  all['Rocket-engine.psm1'] = psm1Raw;
   all['install_dependencies.ps1'] = bootstrapperRaw;
-  all['build_windows_exe.ps1'] = buildPs1Raw;
+  all['ClassicPro.ps1'] = buildPs1Raw;
   all['server.ts'] = serverTsRaw;
   all['vite.config.ts'] = viteConfigRaw;
+  all['.env.example'] = envExampleRaw;
+  all['database/manifest.json'] = databaseManifestRaw;
+  all['database/local-env.json'] = databaseLocalEnvRaw;
+  all['database/sqlite_wal_schema.sql'] = databaseSqliteSchemaRaw;
+  all['scripts/compile_pro_zone_lut.ts'] = compileProZoneLutScriptRaw;
+  all['scripts/sync_src_tauri_mirror.ts'] = syncTauriMirrorScriptRaw;
 
-  // 2. Tauri v2 Rust Backend files
+  // 2. Tauri v2 Rust Backend files (including build.rs required by tauri-build)
   all['src-tauri/Cargo.toml'] = cargoTomlRaw;
+  all['src-tauri/build.rs'] = tauriBuildRsRaw;
   all['src-tauri/tauri.conf.json'] = tauriConfRaw;
   all['src-tauri/src/main.rs'] = mainRsRaw;
   all['src-tauri/src/lib.rs'] = libRsRaw;
@@ -67,9 +81,10 @@ export function getAllProjectFiles(unifiedMasterProfileJson?: string): Record<st
     all[iconPath] = base64Data;
   }
 
-  // 4. Complete src/ frontend tree (Components, Utils, Data, Types, Services, Styles)
+  // 4. Complete src/ frontend tree (strictly isolated from external DB files; src/src-tauri mirrors root src-tauri)
   for (const [path, content] of Object.entries(srcFiles)) {
     const cleanPath = path.startsWith('/') ? path.slice(1) : path;
+    if (cleanPath.startsWith('src/src-tauri/')) continue;
     all[cleanPath] = content;
   }
 
@@ -81,6 +96,7 @@ export function getAllProjectFiles(unifiedMasterProfileJson?: string): Record<st
         compiledArtifacts?: {
           zoneMomentumHpp?: string;
           zoneMomentumLua?: string;
+          zoneMomentumRs?: string;
           activeZoneInputJson?: string;
           dualAxisVectorLua?: string;
           macroBridgeLua?: string;
@@ -92,8 +108,12 @@ export function getAllProjectFiles(unifiedMasterProfileJson?: string): Record<st
       if (parsed?.compiledArtifacts?.zoneMomentumLua) {
         all['io/compiled/zone_momentum.lua'] = parsed.compiledArtifacts.zoneMomentumLua;
       }
+      if (parsed?.compiledArtifacts?.zoneMomentumRs) {
+        all['io/compiled/pro_zone_lut.rs'] = parsed.compiledArtifacts.zoneMomentumRs;
+      }
       if (parsed?.compiledArtifacts?.activeZoneInputJson) {
         all['io/input/active_zone_input.json'] = parsed.compiledArtifacts.activeZoneInputJson;
+        all['public/compiled/active_zone_input.json'] = parsed.compiledArtifacts.activeZoneInputJson;
       }
       if (parsed?.compiledArtifacts?.dualAxisVectorLua) {
         all['core/rl_dual_axis_vector.lua'] = parsed.compiledArtifacts.dualAxisVectorLua;

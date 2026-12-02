@@ -1,39 +1,141 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Tajawal:wght@400;500;700;800&display=swap');
 @import "tailwindcss";
 
+:root {
+  --re-canvas: #0b0f17;
+  --re-chrome: #0d1320;
+  --re-sidebar: #0e1524;
+  --re-surface: #111827;
+  --re-surface-elevated: #161f30;
+  --re-border: #1e293b;
+  --re-text-primary: #e2e8f0;
+  --re-text-secondary: #cbd5e1;
+  --re-text-muted: #94a3b8;
+  --re-accent: #06b6d4;
+  --re-accent-soft: rgba(6, 182, 212, 0.14);
+  --re-accent-border: rgba(6, 182, 212, 0.46);
+  --re-accent-fg: #081018;
+  --re-grid-alpha: 0.032;
+  --re-density-pad: 1.5rem;
+  --re-frame-max-w: 1440px;
+}
+
 @layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--re-canvas);
+  }
+
   body {
-    font-family: 'Tajawal', 'Noto Sans Arabic', 'KacstOne', 'Plus Jakarta Sans', 'DejaVu Sans', system-ui, -apple-system, sans-serif;
-    background-color: #090d16;
-    color: #e2e8f0;
+    font-family: 'Tajawal', 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--re-canvas);
+    color: var(--re-text-primary);
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: var(--re-accent);
+    color: var(--re-accent-fg);
   }
 
   code, pre, .font-mono {
-    font-family: 'JetBrains Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'Noto Sans Arabic', 'KacstOne', ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom scrollbar */
+/* Unified Tauri v2 Local Desktop Application Surfaces */
+.re-canvas {
+  background-color: var(--re-canvas);
+  color: var(--re-text-primary);
+}
+
+.re-chrome {
+  background-color: var(--re-chrome);
+  border-color: var(--re-border);
+}
+
+.re-sidebar {
+  background-color: var(--re-sidebar);
+  border-color: var(--re-border);
+}
+
+.re-surface {
+  background-color: var(--re-surface);
+  border-color: var(--re-border);
+}
+
+.re-surface-elevated {
+  background-color: var(--re-surface-elevated);
+  border-color: var(--re-border);
+}
+
+.re-accent-active {
+  background-color: var(--re-accent-soft);
+  border-color: var(--re-accent-border);
+  color: var(--re-text-primary);
+}
+
+.re-accent-btn {
+  background-color: var(--re-accent);
+  color: var(--re-accent-fg);
+}
+
+.tauri-desktop-shell {
+  max-width: var(--re-frame-max-w);
+  margin-inline: auto;
+  width: 100%;
+  background-color: transparent;
+}
+
+/* Harmonize module surfaces when the user switches local desktop themes */
+[data-re-theme]:not([data-re-theme='obsidian_cyan']) .re-workspace-viewport .bg-\[\#0b0f17\],
+[data-re-theme]:not([data-re-theme='obsidian_cyan']) .re-workspace-viewport .bg-\[\#0b1120\] {
+  background-color: var(--re-canvas);
+}
+
+[data-re-theme]:not([data-re-theme='obsidian_cyan']) .re-workspace-viewport .bg-\[\#0f172a\],
+[data-re-theme]:not([data-re-theme='obsidian_cyan']) .re-workspace-viewport .bg-\[\#111827\] {
+  background-color: var(--re-surface);
+}
+
+[data-re-theme]:not([data-re-theme='obsidian_cyan']) .re-workspace-viewport .bg-\[\#161f30\],
+[data-re-theme]:not([data-re-theme='obsidian_cyan']) .re-workspace-viewport .bg-slate-900\/80,
+[data-re-theme]:not([data-re-theme='obsidian_cyan']) .re-workspace-viewport .bg-slate-900\/90 {
+  background-color: var(--re-surface-elevated);
+}
+
+[data-re-theme]:not([data-re-theme='obsidian_cyan']) .re-workspace-viewport .border-slate-800 {
+  border-color: var(--re-border);
+}
+
+/* Compact density spacing option */
+[data-re-density='compact'] .re-workspace-viewport {
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+}
+
+/* Custom Windows 11 Dark Scrollbar synced to active local theme */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #090d16;
+  background: var(--re-canvas);
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: var(--re-border);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: var(--re-accent-border);
 }
 
-/* Carbon weave subtle background effect */
+/* Subtle engineering grid matched to Tauri WebView2 dark canvas */
 .carbon-grid {
-  background-image: 
-    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, var(--re-grid-alpha)) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, var(--re-grid-alpha)) 1px, transparent 1px);
   background-size: 24px 24px;
 }

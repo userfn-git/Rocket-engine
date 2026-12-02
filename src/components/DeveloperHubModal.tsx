@@ -29,7 +29,7 @@ import {
   TempBuffersReport, 
   PythonEnvironmentInfo 
 } from '../services/fnproNativeBridge';
-import { isTauriDesktop } from '../services/gemini';
+import { isTauriDesktop } from '../services/tauriRuntime';
 import { 
   GHUB_DIRECTORY_PRESETS, 
   getMandatoryGHubScriptDir, 
@@ -182,7 +182,7 @@ git push -u origin main
             { id: 'bootstrapper' as HubTab, label: 'Windows Bootstrapper', icon: Play },
             { id: 'hardware' as HubTab, label: 'Hardware ID & Temp', icon: Cpu },
             { id: 'spec' as HubTab, label: 'Architecture Spec', icon: FileCode2 },
-            { id: 'settings' as HubTab, label: isAr ? 'مسار G-HUB الإلزامي' : 'Mandatory G-HUB Path', icon: Settings },
+            { id: 'settings' as HubTab, label: isAr ? 'إعدادات مسار Logitech (LGHUB)' : 'Logitech (LGHUB) Path', icon: Settings },
           ].map((tab) => {
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
@@ -331,9 +331,9 @@ git push -u origin main
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2 font-mono text-[11px]">
                 <div className="text-slate-400 font-bold">User Environment Variables Registered:</div>
                 <div className="space-y-1 text-slate-300">
-                  <div><strong className="text-cyan-400">$env:FNPRO_ENGINE_HOME</strong> = (Get-Location).Path</div>
-                  <div><strong className="text-cyan-400">$env:FNPRO_APPDATA</strong> = %APPDATA%\FNProMasterEngine</div>
-                  <div><strong className="text-cyan-400">$env:FNPRO_TEMP</strong> = %TEMP%\FNProMasterEngine</div>
+                  <div><strong className="text-cyan-400">$env:ROCKET_ENGINE_HOME</strong> = (Get-Location).Path</div>
+                  <div><strong className="text-cyan-400">$env:FNPRO_APPDATA</strong> = %APPDATA%\Rocket-engine</div>
+                  <div><strong className="text-cyan-400">$env:FNPRO_TEMP</strong> = %TEMP%\Rocket-engine</div>
                   <div><strong className="text-cyan-400">$env:RL_DEMO_PATH</strong> = %USERPROFILE%\Documents\My Games\Rocket League\TAGame\Demos</div>
                 </div>
               </div>
@@ -407,7 +407,7 @@ git push -u origin main
                 </div>
                 <div className="text-slate-300">
                   <strong className="text-amber-400">2. Cold-Path (SQLite WAL Database):</strong><br />
-                  Analytical telemetry database at <code className="text-cyan-300">%APPDATA%\FNProMasterEngine\fnpro_telemetry.db</code> running in WAL mode with normal synchronization. Flushes occur only on match end or manual profile saves.
+                  Analytical telemetry database at <code className="text-cyan-300">%APPDATA%\Rocket-engine\rocket_engine_telemetry.db</code> running in WAL mode with normal synchronization. Flushes occur only on match end or manual profile saves.
                 </div>
                 <div className="text-slate-300">
                   <strong className="text-emerald-400">3. Logitech G-HUB UUIDv4 Deployment:</strong><br />
@@ -423,7 +423,7 @@ git push -u origin main
               <div className="p-4 bg-slate-950 rounded-xl border border-cyan-500/40 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-white flex items-center gap-1.5">
-                    <span>{isAr ? 'تحديد مسار مجلد سكريبتات G-HUB الإلزامي:' : 'Mandatory G-HUB Script Directory Path:'}</span>
+                    <span>{isAr ? 'إعدادات مسار مجلد سكريبتات Logitech (LGHUB) — منفصل عن Google GHub:' : 'Mandatory Logitech (LGHUB) Script Directory Path (Not Google GHub):'}</span>
                   </span>
                   <span className="text-emerald-400 text-[10px] bg-emerald-950 px-2 py-0.5 rounded border border-emerald-500/40">
                     REQUIRED IN ALL .BAT FILES

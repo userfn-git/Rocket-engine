@@ -128,6 +128,69 @@ test('TreeSynchronizer & UnifiedMasterProfileArm embed autonomous pipeline telem
   });
   assert.match(arm.compiledArtifacts.zoneMomentumHpp, /PRO_RADIAL_LUT/);
   assert.match(arm.compiledArtifacts.zoneMomentumLua, /radial_lut/);
+  assert.match(arm.compiledArtifacts.zoneMomentumRs, /PRO_RADIAL_LUT_256/);
+  assert.match(arm.compiledArtifacts.proZoneLutChecksum, /^LUT256-[0-9A-F]{8}$/);
+  assert.match(arm.compiledArtifacts.ghubLuaScript, /PRO_RADIAL_LUT_256/);
+  assert.match(arm.compiledArtifacts.ghubLuaScript, /SampleProZoneLut256/);
   assert.match(arm.compiledArtifacts.dualAxisVectorLua, /GetSpeedflipVector/);
   assert.match(arm.compiledArtifacts.macroBridgeLua, /dispatch_auto_stall/);
 });
+
+test('Pro Zone 256-LUT Compiler guarantees monotonic 256-entry table and works across ALL builds', async () => {
+  const compiled = compileDynamicZoneBundle(INITIAL_PHYSICS_CONFIG, {
+    innerDeadzone: 0.06,
+    outerDeadzone: 0.96,
+    lightnessMicroGain: 1.32,
+    weightMomentumRetention: 0.92,
+    airDragCompensation: 1.12,
+  });
+
+  assert.equal(compiled.radialLut256.length, 256);
+  assert.equal(compiled.radialLut256[0], 0);
+  assert.equal(compiled.radialLut256[255], 1);
+  for (let i = 1; i < 256; i++) {
+    assert.ok(
+      compiled.radialLut256[i] >= compiled.radialLut256[i - 1],
+      `LUT must be non-decreasing at index ${i}`
+    );
+  }
+  assert.match(compiled.buildChecksum, /^LUT256-[0-9A-F]{8}$/);
+  assert.match(compiled.zoneMomentumHpp, /inline float sample_lut/);
+  assert.match(compiled.zoneMomentumRs, /pub fn sample_pro_zone_lut/);
+
+  // Verify build-time disk compiler writes all 5 build targets cleanly
+  const { compileProZoneLutToDisk } = await import('../../scripts/compile_pro_zone_lut');
+  const buildRes = compileProZoneLutToDisk(process.cwd());
+  assert.match(buildRes.checksum, /^LUT256-[0-9A-F]{8}$/);
+  assert.equal(buildRes.writtenFiles.length, 5);
+  for (const rel of buildRes.writtenFiles) {
+    assert.ok(fs.existsSync(path.resolve(process.cwd(), rel)), `Missing compiled build artifact: ${rel}`);
+  }
+
+  // Verify ALL build pipelines wire Pro Zone 256-LUT
+  const pkgJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>;
+  };
+  assert.match(pkgJson.scripts['compile:lut'], /compile_pro_zone_lut\.ts/);
+  assert.match(pkgJson.scripts.build, /compile_pro_zone_lut\.ts.*vite build/);
+
+  const buildPs1 = fs.readFileSync(path.resolve(process.cwd(), 'ClassicPro.ps1'), 'utf8');
+  assert.match(buildPs1, /Invoke-ProZoneLutCompiler/);
+  assert.match(buildPs1, /Stage-ProZoneLutArtifacts/);
+
+  const tauriBuildRs = fs.readFileSync(path.resolve(process.cwd(), 'src-tauri/build.rs'), 'utf8');
+  assert.match(tauriBuildRs, /pro_zone_lut\.rs/);
+
+  const pyCompiler = fs.readFileSync(
+    path.resolve(process.cwd(), 'public/assets/aistudio/zone_compiler_ddb97446.py'),
+    'utf8'
+  );
+  assert.doesNotMatch(pyCompiler, /D:\\projects\\fn_physics_engine/, 'Python zone compiler must not hardcode local paths');
+  assert.match(pyCompiler, /os\.makedirs/);
+  assert.match(pyCompiler, /pro_zone_lut\.rs/);
+
+  const serverTs = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(serverTs, /\/api\/pro-zone\/lut/);
+  assert.match(serverTs, /\/api\/pro-zone\/compile/);
+});
+

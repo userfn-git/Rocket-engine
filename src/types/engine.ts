@@ -61,6 +61,47 @@ export interface MacroTimingConfig {
   };
 }
 
+export type MacroMechanicCategory =
+  | 'Speedflip'
+  | 'Fast Aerial'
+  | 'Half-Flip'
+  | 'Wave-Dash'
+  | 'Flip Reset'
+  | 'Custom';
+
+export interface MacroTemplate {
+  id: string;
+  name: string;
+  nameAr: string;
+  mechanicCategory: MacroMechanicCategory;
+  description: string;
+  descriptionAr: string;
+  isBuiltIn: boolean;
+  createdAt: string;
+  updatedAt: string;
+  macroTimings: MacroTimingConfig;
+  macroOrder?: string[];
+  macroShortcuts?: Record<string, string>;
+  recommendedPhysics?: Partial<
+    Pick<PhysicsConfig, 'internalDeadzone' | 'dodgeDeadzone' | 'curveExponent'>
+  >;
+  microsoftGameInputBinding: {
+    apiTarget: 'IGameInput_v2';
+    pollingIntervalUs: number;
+    sequenceSummary: string;
+  };
+}
+
+export interface MicrosoftGameInputProfileBlock {
+  apiVersion: 'IGameInput v2';
+  deviceFamily: 'KBM + XInput / DualSense';
+  kindMask: 'GameInputKindKeyboard | GameInputKindMouse | GameInputKindGamepad';
+  pollingIntervalUs: number;
+  activeTemplateId: string | null;
+  macroTemplates: MacroTemplate[];
+  lastSyncedAt: string;
+}
+
 export interface GameProfile {
   id: string;
   name: string;
@@ -109,79 +150,6 @@ export interface LiquipediaProPlayer {
   verifiedTop100: boolean;
 }
 
-export interface ReplayFrame {
-  tick: number;
-  timeSec: number;
-  inputs: {
-    throttle: number; // -1.0 to 1.0
-    steer: number; // -1.0 to 1.0
-    pitch: number; // -1.0 to 1.0
-    yaw: number; // -1.0 to 1.0
-    roll: number; // -1.0 to 1.0
-    boost: boolean; // G1
-    jump: boolean; // G2
-    ballCam: boolean; // Space
-    powerslide: boolean; // Handbrake
-    airRollLeft: boolean;
-    airRollRight: boolean;
-    rearView: boolean; // G3
-  };
-  physics: {
-    velocityUu: number; // 0 to 2300 uu/s
-    isSupersonic: boolean; // >= 2200 uu/s
-    angularVelocity: number; // deg/s
-    wheelsOnGround: [boolean, boolean, boolean, boolean];
-    hasFlipReset: boolean;
-    flipTimerRemaining: number;
-  };
-  matchedBinding: string;
-  syncStatus: 'perfect' | 'sync_delay' | 'unmapped';
-}
-
-export interface SynchronicityReport {
-  overallScore: number; // 0-100%
-  inputCount: number;
-  keybindFidelity: number; // 0-100%
-  deadzoneFidelity: number; // 0-100%
-  supersonicFidelity: number; // 0-100%
-  averageLatencyMs: number;
-  jitterVarianceMs: number;
-  commandMappings: Array<{
-    sourceInput: string;
-    taInputCommand: string;
-    status: 'matched' | 'warning' | 'calibrated';
-    latencyMs: number;
-    details: string;
-  }>;
-  diagnostics: string[];
-}
-
-export interface ReplayMetadata {
-  id: string;
-  matchName: string;
-  date: string;
-  durationSeconds: number;
-  mapName: string;
-  playlist: 'Ranked 1v1' | 'Ranked 2v2' | 'Ranked 3v3' | 'RLCS Tournament' | 'Custom Scrim';
-  result: 'VICTORY' | 'DEFEAT';
-  score: string;
-  averageVelocityUu: number;
-  supersonicPercent: number; // percentage of time at 2200-2300 uu/s
-  boostEfficiencyPercent: number;
-  aerialCount: number;
-  speedflipCount: number;
-  waveDashCount: number;
-  flipResetsAttempted: number;
-  flipResetsLanded: number;
-  extractedCommands: string[];
-  correlationRate: number; // 0-100% correlation with TAInput.ini
-  frames?: ReplayFrame[];
-  syncReport?: SynchronicityReport;
-  fileSizeBytes?: number;
-  engineVersion?: number;
-  licenseeVersion?: number;
-}
-
 export interface LiveTelemetryState {
   velocityUu: number; // 0 to 2300 uu/s
   isSupersonic: boolean; // true if velocityUu >= 2200
@@ -217,13 +185,10 @@ export type ActiveTab =
   | 'unified_radar'       // رادار المتجهات وفيزياء الحركات الحية (Polar Scope + Codex + D3 Drift + Live Telemetry)
   | 'macros'              // الماكرو الشامل الموحد
   | 'macro_visualizer'    // مخطط توقيتات الماكرو المرئي
-  | 'replay_analyzer'     // تحليل الريبلاي والذكاء الاصطناعي
-  | 'ballchasing_cloud'   // سحابة Ballchasing.com والمزامنة
   | 'history_audit'       // سجل التعديلات والعمليات الكامل
   | 'profiles'            // بروفايلات الألعاب ومراقبة الهاردوير
   | 'gaming_profiles'     // بروفايلات الألعاب ومراقبة الهاردوير
   | 'cpp_lua_studio'      // محركات C++ الخمسة وبيئة Lua 5.4 المتقدمة
-  | 'liquipedia'          // مزامنة Liquipedia
   | 'physics'             // Alias for classic_pro
   | 'streamer_overlay'    // Alias for unified_radar
   | 'mechanics';          // Alias for unified_radar

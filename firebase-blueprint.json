@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account root record (PII isolated under owner-only path).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "EngineSnapshot": {
+      "title": "EngineSnapshot",
+      "description": "Synced Rocket League Master Engine profile and physics calibration snapshot.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["Competitive 1v1", "RLCS 3v3", "Freestyle Mechanics", "Custom"]
+        },
+        "deadzoneOverride": {
+          "type": "number"
+        },
+        "dodgeDeadzone": {
+          "type": "number"
+        },
+        "hardwareJitter": {
+          "type": "number"
+        },
+        "groundSense": {
+          "type": "number"
+        },
+        "aerialSense": {
+          "type": "number"
+        },
+        "precisionMode": {
+          "type": "number"
+        },
+        "curveExponent": {
+          "type": "number"
+        },
+        "pollingRateAdj": {
+          "type": "number"
+        },
+        "supersonicVelocity": {
+          "type": "number"
+        },
+        "ghubScriptsDir": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 260
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "tier",
+        "deadzoneOverride",
+        "dodgeDeadzone",
+        "hardwareJitter",
+        "groundSense",
+        "aerialSense",
+        "precisionMode",
+        "curveExponent",
+        "pollingRateAdj",
+        "supersonicVelocity",
+        "ghubScriptsDir",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceNote": {
+      "title": "WorkspaceNote",
+      "description": "Synced player coaching and mechanical drill notes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "body", "pinned", "tags", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-isolated Firebase user profile containing email PII."
+    },
+    "/users/{userId}/engine_profiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/EngineSnapshot"
+      },
+      "description": "Per-user synced Rocket League engine profiles and physics parameters."
+    },
+    "/users/{userId}/workspace_notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/WorkspaceNote"
+      },
+      "description": "Per-user synced coaching and calibration notes."
+    }
+  }
+}

@@ -1,39 +1,42 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  PhysicsConfig, 
-  KeyBinding, 
-  MacroTimingConfig, 
-  GameProfile, 
-  ActiveTab, 
-  Language 
+import {
+  PhysicsConfig,
+  KeyBinding,
+  MacroTemplate,
+  MacroTimingConfig,
+  GameProfile,
+  ActiveTab,
+  Language,
 } from './types/engine';
-import { 
-  INITIAL_PHYSICS_CONFIG, 
-  INITIAL_KEYBINDINGS, 
-  INITIAL_MACRO_TIMINGS, 
-  INITIAL_GAME_PROFILES 
+import {
+  INITIAL_PHYSICS_CONFIG,
+  INITIAL_KEYBINDINGS,
+  INITIAL_MACRO_TIMINGS,
+  INITIAL_GAME_PROFILES,
 } from './data/initialData';
 import { Header } from './components/Header';
 import { ClassicProEngine } from './components/ClassicProEngine';
 import { UnrealSymmetricEngine } from './components/UnrealSymmetricEngine';
-import { BallchasingCloudHub } from './components/BallchasingCloudHub';
-import { LiquipediaSyncPanel } from './components/LiquipediaSyncPanel';
 import { TauriInputProfileManager } from './components/TauriInputProfileManager';
 import { DynamicMasterCockpit } from './components/DynamicMasterCockpit';
 import { HardwareHealthDashboard } from './components/HardwareHealthDashboard';
 import { MacroTimingVisualizer } from './components/MacroTimingVisualizer';
 import { StandalonePackageDownloadModal } from './components/StandalonePackageDownloadModal';
-import { AdminExportModal } from './components/AdminExportModal';
-import { 
-  Zap, 
-  ShieldCheck, 
-  Cpu, 
-  Flame, 
-  CheckCircle2,
-  Tv,
-  HardDrive
-} from 'lucide-react';
-import { initTempScratchBuffers, initTelemetryDb, getHardwareFingerprint } from './services/fnproNativeBridge';
+import { AdminExportModal, AdminHubTab } from './components/AdminExportModal';
+import { Zap } from 'lucide-react';
+import { initTempScratchBuffers, getHardwareFingerprint } from './services/fnproNativeBridge';
+import { initTelemetryDb } from './hierarchy/tier1-trunks/database';
+import { HIERARCHICAL_MASTER_ARCHITECTURE } from './hierarchy/tier0-root';
+import { TauriSyncedShellBar } from './components/TauriSyncedShellBar';
+import { LocalDesktopSidebar } from './components/LocalDesktopSidebar';
+import { LocalThemeStudio } from './components/LocalThemeStudio';
+import {
+  LocalThemePreferences,
+  applyLocalThemeToDocument,
+  loadLocalThemePreferences,
+  persistLocalThemePreferences,
+  resolveLocalTheme,
+} from './services/localThemeEngine';
 import { recordAuditEntry } from './utils/engineAuditLog';
 import {
   buildUnifiedMasterProfileSnapshot,
@@ -41,7 +44,12 @@ import {
   persistUnifiedMasterProfileArm,
   syncProfilesWithPhysicsAndBindings,
 } from './services/unifiedProfileArm';
+import {
+  DEFAULT_MACRO_TEMPLATES,
+  mergeWithBuiltInMacroTemplates,
+} from './services/macroTemplates';
 import { globalTreeSynchronizer } from './services/treeSynchronizerEngine';
+import { HierarchicalSystemMap } from './components/HierarchicalSystemMap';
 
 const STORAGE_KEY_PHYSICS = 'fnpro_unified_physics_config';
 const STORAGE_KEY_KEYBINDINGS = 'fnpro_unified_keybindings';
@@ -108,6 +116,22 @@ export default function App() {
     return INITIAL_MACRO_TIMINGS;
   });
 
+  const [macroTemplates, setMacroTemplates] = useState<MacroTemplate[]>(() => {
+    const unified = loadUnifiedMasterProfileSnapshot();
+    if (unified?.microsoftGameInput?.macroTemplates?.length) {
+      return mergeWithBuiltInMacroTemplates(unified.microsoftGameInput.macroTemplates);
+    }
+    return mergeWithBuiltInMacroTemplates(DEFAULT_MACRO_TEMPLATES);
+  });
+
+  const [activeMacroTemplateId, setActiveMacroTemplateId] = useState<string | null>(() => {
+    const unified = loadUnifiedMasterProfileSnapshot();
+    if (unified?.microsoftGameInput?.activeTemplateId !== undefined) {
+      return unified.microsoftGameInput.activeTemplateId;
+    }
+    return DEFAULT_MACRO_TEMPLATES[0]?.id ?? null;
+  });
+
   const [gameProfiles, setGameProfiles] = useState<GameProfile[]>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -157,9 +181,33 @@ export default function App() {
     return 'ar';
   });
 
+  // Unified Local Color & Desktop Appearance Preferences (Tauri-matched)
+  const [themePreferences, setThemePreferences] = useState<LocalThemePreferences>(() =>
+    loadLocalThemePreferences()
+  );
+  const [showThemeStudio, setShowThemeStudio] = useState<boolean>(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+  const [showHierarchyMap, setShowHierarchyMap] = useState<boolean>(false);
+
   const [showDownloadModal, setShowDownloadModal] = useState<boolean>(false);
+  const [devHubInitialTab, setDevHubInitialTab] = useState<AdminHubTab>('zip_exporter');
   const [showDevHub, setShowDevHub] = useState<boolean>(false);
   const [f12Notification, setF12Notification] = useState<string | null>(null);
+
+  const resolvedTheme = React.useMemo(
+    () => resolveLocalTheme(themePreferences),
+    [themePreferences]
+  );
+
+  // Sync active local theme tokens directly to document root CSS variables + localStorage
+  useEffect(() => {
+    persistLocalThemePreferences(themePreferences);
+    applyLocalThemeToDocument(themePreferences);
+  }, [themePreferences]);
+
+  const handleNavigateTab = (tab: ActiveTab) => {
+    setActiveTab(tab);
+  };
 
   const isAr = language === 'ar';
 
@@ -167,6 +215,9 @@ export default function App() {
     () => syncProfilesWithPhysicsAndBindings(gameProfiles, activeProfileId, physicsConfig, keybindings),
     [gameProfiles, activeProfileId, physicsConfig, keybindings]
   );
+
+  const activeProfileName =
+    synchronizedProfiles.find((p) => p.id === activeProfileId)?.name || 'FNPro Master Profile';
 
   const unifiedProfileArm = React.useMemo(
     () =>
@@ -176,8 +227,18 @@ export default function App() {
         physicsConfig,
         keybindings,
         macroTimings,
+        macroTemplates,
+        activeMacroTemplateId,
       }),
-    [synchronizedProfiles, activeProfileId, physicsConfig, keybindings, macroTimings]
+    [
+      synchronizedProfiles,
+      activeProfileId,
+      physicsConfig,
+      keybindings,
+      macroTimings,
+      macroTemplates,
+      activeMacroTemplateId,
+    ]
   );
 
   // Persistent synchronization across Single Master Profile Arm, localStorage, Tauri, and localhost server
@@ -192,11 +253,12 @@ export default function App() {
       localStorage.setItem(STORAGE_KEY_ACTIVE_PROFILE, activeProfileId);
       localStorage.setItem(STORAGE_KEY_LANGUAGE, language);
     } catch {}
-    globalTreeSynchronizer.updateConfig(physicsConfig, macroTimings);
+    globalTreeSynchronizer.updateConfig(physicsConfig, macroTimings, keybindings);
     persistUnifiedMasterProfileArm(unifiedProfileArm);
   }, [physicsConfig, keybindings, macroTimings, synchronizedProfiles, activeProfileId, language, unifiedProfileArm]);
 
-  // Initialize Native Temp Scratch Buffers & SQLite WAL Database on mount
+  // Initialize Local PC Temp Scratch Buffers, Local SQLite WAL Database & Hardware Fingerprint on mount
+  // (100% LOCAL_PC_ONLY: Zero external APIs or cloud SDK connections)
   useEffect(() => {
     initTempScratchBuffers().catch(console.error);
     initTelemetryDb().catch(console.error);
@@ -209,7 +271,7 @@ export default function App() {
       if (e.key === 'F12' || e.code === 'F12') {
         e.preventDefault();
         setF12Notification(
-          isAr 
+          isAr
             ? '⚡ تم تشغيل اختبار التسلسل الفيزيائي F12: (تيربو 2300 uu/s -> قفز عمودي -> درفت وانجراف -> استعادة التوازن)'
             : '⚡ F12 Mechanical Sequence Triggered: (2300 uu/s Boost -> Liftoff -> Drift -> Ground Recovery)'
         );
@@ -221,7 +283,7 @@ export default function App() {
   }, [isAr]);
 
   const handleUpdateProfile = (updated: GameProfile) => {
-    const oldProf = gameProfiles.find(p => p.id === updated.id);
+    const oldProf = gameProfiles.find((p) => p.id === updated.id);
     setGameProfiles(gameProfiles.map((p) => (p.id === updated.id ? updated : p)));
     recordAuditEntry({
       section: 'profiles',
@@ -232,7 +294,7 @@ export default function App() {
       paramLabelEn: `Profile: ${updated.name}`,
       oldValue: oldProf?.tier || 'Custom',
       newValue: updated.tier,
-      changeType: 'param_tune'
+      changeType: 'param_tune',
     });
   };
 
@@ -248,12 +310,12 @@ export default function App() {
       paramLabelEn: `Create Profile: ${newProf.name}`,
       oldValue: 'None',
       newValue: newProf.tier,
-      changeType: 'preset_apply'
+      changeType: 'preset_apply',
     });
   };
 
   const handleDeleteProfile = (id: string) => {
-    const target = gameProfiles.find(p => p.id === id);
+    const target = gameProfiles.find((p) => p.id === id);
     setGameProfiles(gameProfiles.filter((p) => p.id !== id));
     if (activeProfileId === id) {
       setActiveProfileId('my_unified_profile');
@@ -268,7 +330,7 @@ export default function App() {
         paramLabelEn: `Delete Profile: ${target.name}`,
         oldValue: target.name,
         newValue: 'Deleted',
-        changeType: 'preset_apply'
+        changeType: 'preset_apply',
       });
     }
   };
@@ -289,218 +351,271 @@ export default function App() {
         paramLabelEn: 'Batch Profile Import',
         oldValue: `${gameProfiles.length} profiles`,
         newValue: `${merged.length} profiles`,
-        changeType: 'preset_apply'
+        changeType: 'preset_apply',
       });
     }
   };
 
   return (
-    <div 
-      className="min-h-screen bg-[#090d16] text-slate-200 carbon-grid selection:bg-cyan-500 selection:text-slate-950"
+    <div
+      data-testid="unified-local-desktop-app"
+      className={`min-h-screen flex flex-col re-canvas ${themePreferences.showGrid ? 'carbon-grid' : ''}`}
       dir={isAr ? 'rtl' : 'ltr'}
     >
-      {/* Top Bar Contract */}
-      <Header
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
+      {/* Layer 1: Native Windows 11 / Tauri-Matched Desktop Window Chrome Bar */}
+      <TauriSyncedShellBar
         language={language}
-        setLanguage={setLanguage}
-        onOpenDeveloperHub={() => setShowDevHub(true)}
+        onNavigateTab={handleNavigateTab}
+        resolvedTheme={resolvedTheme}
+        onOpenThemeStudio={() => setShowThemeStudio(true)}
       />
 
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        
-        {/* F12 Global Sequence Trigger Notification */}
-        {f12Notification && (
-          <div className="bg-gradient-to-r from-amber-500/20 via-cyan-500/20 to-amber-500/20 border-2 border-amber-500/60 rounded-xl p-3.5 text-center text-sm font-bold text-amber-300 animate-pulse flex items-center justify-center gap-2 shadow-lg shadow-amber-950/40">
-            <Zap className="w-5 h-5 text-amber-400" />
-            <span>{f12Notification}</span>
-          </div>
-        )}
+      {/* Layer 2: Unified Local Desktop Application Shell (Persistent Sidebar + Main Viewport) */}
+      <div className="flex-1 flex min-w-0">
+        <LocalDesktopSidebar
+          activeTab={activeTab}
+          setActiveTab={handleNavigateTab}
+          language={language}
+          collapsed={themePreferences.sidebarCollapsed}
+          onToggleCollapse={() =>
+            setThemePreferences((prev) => ({ ...prev, sidebarCollapsed: !prev.sidebarCollapsed }))
+          }
+          mobileOpen={mobileNavOpen}
+          onCloseMobile={() => setMobileNavOpen(false)}
+          activeProfileName={activeProfileName}
+          physicsConfig={physicsConfig}
+          resolvedTheme={resolvedTheme}
+          showHierarchyMap={showHierarchyMap}
+          onToggleHierarchyMap={() => setShowHierarchyMap((prev) => !prev)}
+          onOpenThemeStudio={() => setShowThemeStudio(true)}
+          onOpenDownloadModal={() => setShowDownloadModal(true)}
+        />
 
-        {/* Quick Status / Engine Telemetry Banner */}
-        <div className="bg-gradient-to-r from-slate-900 via-slate-900/90 to-slate-950 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-xl">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-              <span className="text-white font-bold">FNPRO-MASTER-ENGINE v4.2.0</span>
-              <span className="text-slate-500">·</span>
-              <span className="text-emerald-400 font-semibold">{isAr ? 'محرك تيك 1000Hz أصيل' : '1000Hz DIRECTINPUT ENGINE'}</span>
-              <span className="text-slate-500">·</span>
-              <span className="text-cyan-400 font-semibold">Tauri v2 + Rust MSVC</span>
-              <span className="text-slate-500">·</span>
-              <span className="text-amber-400 font-semibold">G-HUB UUID + SQLite WAL</span>
-              <span className="text-slate-500">·</span>
-              <span className="text-rose-400 font-bold bg-rose-950/60 px-2 py-0.5 rounded border border-rose-500/30">
-                ⚡ 2200 - 2300 uu/s Supersonic Cap
-              </span>
-            </div>
-          </div>
+        {/* Primary Desktop Workspace Column */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Single-Row Contextual Workspace Top Bar */}
+          <Header
+            activeTab={activeTab}
+            setActiveTab={handleNavigateTab}
+            language={language}
+            setLanguage={setLanguage}
+            resolvedTheme={resolvedTheme}
+            onOpenMobileNav={() => setMobileNavOpen(true)}
+            onOpenThemeStudio={() => setShowThemeStudio(true)}
+            onOpenDeveloperHub={() => {
+              setDevHubInitialTab('zip_exporter');
+              setShowDevHub(true);
+            }}
+          />
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="flex items-center gap-1.5 text-slate-400">
-              <span className="text-[11px] font-bold">{isAr ? 'البروفايل الحركي:' : 'Profile:'}</span>
-              <span className="font-bold text-white bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
-                {gameProfiles.find(p => p.id === activeProfileId)?.name || 'FNPro Master Profile'}
-              </span>
+          {/* Main Unified Viewport (1440px Tauri Desktop Baseline) */}
+          <main className="tauri-desktop-shell re-workspace-viewport flex-1 px-4 sm:px-6 py-5 space-y-5">
+            {/* F12 Global Sequence Trigger Notification */}
+            {f12Notification && (
+              <div
+                className="border rounded-xl p-3 text-center text-xs sm:text-sm font-bold flex items-center justify-center gap-2"
+                style={{
+                  backgroundColor: 'var(--re-accent-soft)',
+                  borderColor: 'var(--re-accent-border)',
+                  color: 'var(--re-text-primary)',
+                }}
+              >
+                <Zap className="w-4 h-4 shrink-0" style={{ color: 'var(--re-accent)' }} />
+                <span>{f12Notification}</span>
+              </div>
+            )}
+
+            {/* Collapsible 4-Tier Hierarchical Backbone (Toggleable from Sidebar without crowding viewport) */}
+            {showHierarchyMap && (
+              <HierarchicalSystemMap
+                language={language}
+                activeTab={activeTab}
+                onNavigateRoute={(route) => {
+                  if (route === 'cockpit') handleNavigateTab('dynamic_cockpit');
+                  else if (route === 'hardware') handleNavigateTab('hardware_health');
+                  else if (route === 'macro_visualizer') handleNavigateTab('macro_visualizer');
+                  else if (route === 'keyboard') handleNavigateTab('layer0');
+                  else if (route === 'classic_pro') handleNavigateTab('classic_pro');
+                  else if (route === 'symmetric') handleNavigateTab('unreal_symmetric');
+                  else if (route === 'profiles') handleNavigateTab('profiles');
+                  else if (route === 'logitech_settings') {
+                    window.dispatchEvent(
+                      new CustomEvent('fnpro_open_engine_settings', {
+                        detail: { tab: 'logitech' },
+                      })
+                    );
+                  }
+                }}
+              />
+            )}
+
+            {/* Unified Master Engine Views */}
+            <div className="transition-opacity duration-150">
+              {activeTab === 'dynamic_cockpit' && (
+                <DynamicMasterCockpit
+                  language={language}
+                  physicsConfig={physicsConfig}
+                  onUpdateConfig={setPhysicsConfig}
+                  keybindings={keybindings}
+                  macroTimings={macroTimings}
+                  onUpdateMacroTimings={setMacroTimings}
+                  macroTemplates={macroTemplates}
+                  activeMacroTemplateId={activeMacroTemplateId}
+                  onUpdateMacroTemplates={(nextTemplates, nextActiveId) => {
+                    setMacroTemplates(nextTemplates);
+                    setActiveMacroTemplateId(nextActiveId);
+                  }}
+                  unifiedProfileArm={unifiedProfileArm}
+                  onNavigateTab={handleNavigateTab}
+                />
+              )}
+
+              {activeTab === 'hardware_health' && (
+                <HardwareHealthDashboard
+                  language={language}
+                  physicsConfig={physicsConfig}
+                  keybindings={keybindings}
+                  onNavigateTab={handleNavigateTab}
+                />
+              )}
+
+              {activeTab === 'macro_visualizer' && (
+                <MacroTimingVisualizer
+                  timings={macroTimings}
+                  onChangeTimings={setMacroTimings}
+                  physicsConfig={physicsConfig}
+                  language={language}
+                  onNavigateTab={handleNavigateTab}
+                  onDispatchToast={(msg) => {
+                    setF12Notification(msg);
+                    setTimeout(() => setF12Notification(null), 3500);
+                  }}
+                />
+              )}
+
+              {(activeTab === 'classic_pro' ||
+                activeTab === 'physics' ||
+                activeTab === 'layer0' ||
+                activeTab === 'unified_radar' ||
+                activeTab === 'streamer_overlay' ||
+                activeTab === 'mechanics' ||
+                activeTab === 'macros' ||
+                activeTab === 'history_audit' ||
+                activeTab === 'cpp_lua_studio') && (
+                <ClassicProEngine
+                  config={physicsConfig}
+                  onChangeConfig={setPhysicsConfig}
+                  keybindings={keybindings}
+                  onChangeKeybindings={setKeybindings}
+                  macroTimings={macroTimings}
+                  onChangeTimings={setMacroTimings}
+                  profiles={synchronizedProfiles}
+                  activeProfileId={activeProfileId}
+                  onSelectProfile={setActiveProfileId}
+                  onUpdateProfile={handleUpdateProfile}
+                  onAddNewProfile={handleAddNewProfile}
+                  onDeleteProfile={handleDeleteProfile}
+                  onImportProfiles={handleImportProfiles}
+                  macroTemplates={macroTemplates}
+                  activeMacroTemplateId={activeMacroTemplateId}
+                  onUpdateMacroTemplates={(nextTemplates, nextActiveId) => {
+                    setMacroTemplates(nextTemplates);
+                    setActiveMacroTemplateId(nextActiveId);
+                  }}
+                  unifiedProfileArm={unifiedProfileArm}
+                  onNavigateTab={handleNavigateTab}
+                  initialBranch={
+                    activeTab === 'layer0' || activeTab === 'macros'
+                      ? 'keyboard_macros'
+                      : activeTab === 'unified_radar' ||
+                        activeTab === 'streamer_overlay' ||
+                        activeTab === 'mechanics'
+                      ? 'radar_codex'
+                      : activeTab === 'cpp_lua_studio'
+                      ? 'cpp_lua_studio'
+                      : activeTab === 'history_audit'
+                      ? 'audit_trail'
+                      : activeTab === 'classic_pro' || activeTab === 'physics'
+                      ? 'physics_curve'
+                      : undefined
+                  }
+                  language={language}
+                  onDispatchToast={(msg) => {
+                    setF12Notification(msg);
+                    setTimeout(() => setF12Notification(null), 3500);
+                  }}
+                />
+              )}
+
+              {activeTab === 'unreal_symmetric' && (
+                <UnrealSymmetricEngine
+                  config={physicsConfig}
+                  onChangeConfig={setPhysicsConfig}
+                  language={language}
+                  onNavigateTab={handleNavigateTab}
+                  onDispatchToast={(msg) => {
+                    setF12Notification(msg);
+                    setTimeout(() => setF12Notification(null), 3500);
+                  }}
+                />
+              )}
+
+              {(activeTab === 'profiles' || activeTab === 'gaming_profiles') && (
+                <TauriInputProfileManager
+                  profiles={synchronizedProfiles}
+                  activeProfileId={activeProfileId}
+                  onSelectProfile={setActiveProfileId}
+                  onUpdateProfile={handleUpdateProfile}
+                  onAddNewProfile={handleAddNewProfile}
+                  onDeleteProfile={handleDeleteProfile}
+                  onImportProfiles={handleImportProfiles}
+                  onRestorePhysicsConfig={setPhysicsConfig}
+                  onRestoreKeybindings={setKeybindings}
+                  physicsConfig={physicsConfig}
+                  keybindings={keybindings}
+                  language={language}
+                  onNavigateTab={handleNavigateTab}
+                />
+              )}
             </div>
 
-            <div className="flex items-center gap-1.5 text-slate-400">
-              <span className="text-[11px] font-bold">{isAr ? 'مفتاح الكاميرا:' : 'Camera:'}</span>
-              <span className="font-mono font-bold text-cyan-400 bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-500/30">
-                SPACE (Ball Cam)
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-slate-400">
-              <span className="text-[11px] font-bold">{isAr ? 'الاستجابة:' : 'Linearity:'}</span>
-              <span className="font-mono font-bold text-amber-400 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-500/30">
-                Exp {physicsConfig.curveExponent} · Deadzone {physicsConfig.internalDeadzone}
-              </span>
-            </div>
-          </div>
+            {/* Slim Native Desktop Status Footer (Strict One Line) */}
+            <footer
+              className="pt-4 pb-2 border-t text-xs flex items-center justify-between gap-3 flex-nowrap overflow-x-auto no-scrollbar"
+              style={{ borderColor: 'var(--re-border)', color: 'var(--re-text-muted)' }}
+            >
+              <div className="font-mono text-[11px] whitespace-nowrap shrink-0">
+                {HIERARCHICAL_MASTER_ARCHITECTURE.tier0Root.windowTitle} · v
+                {HIERARCHICAL_MASTER_ARCHITECTURE.tier0Root.version} (
+                {HIERARCHICAL_MASTER_ARCHITECTURE.tier0Root.identifier})
+              </div>
+              <div className="flex items-center gap-2.5 text-[11px] font-mono flex-nowrap whitespace-nowrap shrink-0">
+                <span>DirectInput 1000Hz</span>
+                <span aria-hidden="true">·</span>
+                <span>Logitech LGHUB</span>
+                <span aria-hidden="true">·</span>
+                <span>Local SQLite WAL · Zero External APIs</span>
+              </div>
+            </footer>
+          </main>
         </div>
+      </div>
 
-        {/* Unified Master Engine Views */}
-        <div className="transition-all duration-200">
-          {activeTab === 'dynamic_cockpit' && (
-            <DynamicMasterCockpit
-              language={language}
-              physicsConfig={physicsConfig}
-              onUpdateConfig={setPhysicsConfig}
-              keybindings={keybindings}
-              macroTimings={macroTimings}
-              unifiedProfileArm={unifiedProfileArm}
-              onNavigateTab={setActiveTab}
-            />
-          )}
+      {/* Local Color & Appearance Studio Modal */}
+      <LocalThemeStudio
+        isOpen={showThemeStudio}
+        onClose={() => setShowThemeStudio(false)}
+        language={language}
+        resolvedTheme={resolvedTheme}
+        onChangePreferences={setThemePreferences}
+      />
 
-          {activeTab === 'hardware_health' && (
-            <HardwareHealthDashboard
-              language={language}
-              physicsConfig={physicsConfig}
-              keybindings={keybindings}
-            />
-          )}
-
-          {activeTab === 'macro_visualizer' && (
-            <MacroTimingVisualizer
-              timings={macroTimings}
-              onChangeTimings={setMacroTimings}
-              language={language}
-              onDispatchToast={(msg) => {
-                setF12Notification(msg);
-                setTimeout(() => setF12Notification(null), 3500);
-              }}
-            />
-          )}
-
-          {(activeTab === 'classic_pro' || 
-            activeTab === 'physics' || 
-            activeTab === 'layer0' || 
-            activeTab === 'unified_radar' || 
-            activeTab === 'streamer_overlay' || 
-            activeTab === 'mechanics' || 
-            activeTab === 'macros' || 
-            activeTab === 'replay_analyzer' || 
-            activeTab === 'history_audit' || 
-            activeTab === 'cpp_lua_studio') && (
-            <ClassicProEngine
-              config={physicsConfig}
-              onChangeConfig={setPhysicsConfig}
-              keybindings={keybindings}
-              onChangeKeybindings={setKeybindings}
-              macroTimings={macroTimings}
-              onChangeTimings={setMacroTimings}
-              initialBranch={
-                activeTab === 'layer0' || activeTab === 'macros'
-                  ? 'keyboard_macros'
-                  : activeTab === 'unified_radar' || activeTab === 'streamer_overlay' || activeTab === 'mechanics'
-                  ? 'radar_codex'
-                  : activeTab === 'cpp_lua_studio'
-                  ? 'cpp_lua_studio'
-                  : activeTab === 'replay_analyzer'
-                  ? 'replay_ai'
-                  : activeTab === 'history_audit'
-                  ? 'audit_trail'
-                  : undefined
-              }
-              language={language}
-              onDispatchToast={(msg) => {
-                setF12Notification(msg);
-                setTimeout(() => setF12Notification(null), 3500);
-              }}
-            />
-          )}
-
-          {activeTab === 'unreal_symmetric' && (
-            <UnrealSymmetricEngine
-              config={physicsConfig}
-              onChangeConfig={setPhysicsConfig}
-              language={language}
-              onDispatchToast={(msg) => {
-                setF12Notification(msg);
-                setTimeout(() => setF12Notification(null), 3500);
-              }}
-            />
-          )}
-
-          {activeTab === 'ballchasing_cloud' && (
-            <BallchasingCloudHub
-              language={language}
-            />
-          )}
-
-          {(activeTab === 'profiles' || activeTab === 'gaming_profiles') && (
-            <TauriInputProfileManager
-              profiles={synchronizedProfiles}
-              activeProfileId={activeProfileId}
-              onSelectProfile={setActiveProfileId}
-              onUpdateProfile={handleUpdateProfile}
-              onAddNewProfile={handleAddNewProfile}
-              onDeleteProfile={handleDeleteProfile}
-              onImportProfiles={handleImportProfiles}
-              onRestorePhysicsConfig={setPhysicsConfig}
-              onRestoreKeybindings={setKeybindings}
-              physicsConfig={physicsConfig}
-              keybindings={keybindings}
-              language={language}
-            />
-          )}
-
-          {activeTab === 'liquipedia' && (
-            <LiquipediaSyncPanel
-              physicsConfig={physicsConfig}
-              onApplyPhysicsConfig={setPhysicsConfig}
-              language={language}
-            />
-          )}
-        </div>
-
-        {/* Native Desktop Systems Footer */}
-        <footer className="pt-8 pb-4 border-t border-slate-800/80 text-center text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="font-mono text-[11px]">
-            FNPro Master Engine v4.2.0 · Windows 11 Native Architecture (Tauri v2 + Rust MSVC)
-          </div>
-          <div className="flex items-center gap-4 text-[11px] text-slate-400">
-            <span>DirectInput 1000Hz Hook</span>
-            <span>·</span>
-            <span>G-HUB UUID Scripts</span>
-            <span>·</span>
-            <span>SQLite WAL Telemetry</span>
-            <span>·</span>
-            <span>Ballchasing REST API</span>
-          </div>
-        </footer>
-
-      </main>
-
-      {/* Admin & Dev Suite Source Exporter & System Restore Modal */}
+      {/* Local Engine Admin & Dev Suite Source Exporter & System Restore Modal */}
       <AdminExportModal
         isOpen={showDevHub}
         onClose={() => setShowDevHub(false)}
         language={language}
+        initialTab={devHubInitialTab}
         profiles={synchronizedProfiles}
         physicsConfig={physicsConfig}
         keybindings={keybindings}
@@ -508,7 +623,13 @@ export default function App() {
         unifiedProfileArm={unifiedProfileArm}
         onRestorePhysicsConfig={setPhysicsConfig}
         onRestoreKeybindings={setKeybindings}
+        onRestoreMacroTimings={setMacroTimings}
         onRestoreProfiles={setGameProfiles}
+        onImportProfiles={handleImportProfiles}
+        onDispatchToast={(msg) => {
+          setF12Notification(msg);
+          setTimeout(() => setF12Notification(null), 3500);
+        }}
       />
 
       {/* Standalone Package Download Modal */}

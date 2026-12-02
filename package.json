@@ -1,19 +1,20 @@
 {
-  "name": "rocket-league-master-engine",
+  "name": "Rocket-engine",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
+    "compile:lut": "tsx scripts/compile_pro_zone_lut.ts",
+    "build": "tsx scripts/compile_pro_zone_lut.ts && vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File ./ClassicPro.ps1"
   },
   "dependencies": {
-    "@google/genai": "^2.32.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/api": "^2.12.4",
     "@types/d3": "^7.4.3",
@@ -31,13 +32,15 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@tauri-apps/cli": "^2.12.4",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
+    "eslint": "^10.15.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"

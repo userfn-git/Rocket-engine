@@ -1,19 +1,18 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { GameProfile, PhysicsConfig, KeyBinding, Language } from '../types/engine';
+import React, { useState, useRef } from 'react';
+import { ActiveTab, GameProfile, PhysicsConfig, KeyBinding, Language } from '../types/engine';
+import { INITIAL_GAME_PROFILES } from '../data/initialData';
 import { generateTAInputIni, generatePowerShellInstaller } from '../utils/iniGenerator';
 import { 
   validateProfileSchema, 
   exportProfilesAsJson, 
   ProfileValidationResult,
   exportBatchBundleAsJson,
-  validateBatchExportBundle,
-  BatchValidationResult,
-  BatchExportBundle
+  validateBatchExportBundle
 } from '../utils/profileSchemaValidator';
 import { VersionSnapshot, loadSnapshotsFromStorage, saveSnapshotsToStorage, formatSnapshotDateTime } from '../utils/versionSnapshotManager';
 export { formatSnapshotDateTime };
-import { ReplayAnalyzer } from './ReplayAnalyzer';
 import { LiveGameMonitor } from './LiveGameMonitor';
+import { ClassicProLineConnector } from './ClassicProLineConnector';
 import { 
   Gamepad2, 
   Plus, 
@@ -21,18 +20,13 @@ import {
   Copy, 
   Download, 
   Check, 
-  FolderOpen, 
   Settings, 
-  HelpCircle,
-  ExternalLink,
   ShieldCheck,
   Trash2,
   Terminal,
   Flame,
   Trophy,
   Zap,
-  Play,
-  FileSearch,
   Upload,
   FileJson,
   AlertTriangle,
@@ -40,7 +34,8 @@ import {
   FileCheck,
   Clock,
   Package,
-  Activity
+  Activity,
+  Rocket
 } from 'lucide-react';
 
 interface TauriInputProfileManagerProps {
@@ -56,6 +51,8 @@ interface TauriInputProfileManagerProps {
   physicsConfig: PhysicsConfig;
   keybindings: KeyBinding[];
   language: Language;
+  onNavigateTab?: (tab: ActiveTab) => void;
+  hideLineConnector?: boolean;
 }
 
 export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> = ({
@@ -67,18 +64,18 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
   onDeleteProfile,
   onImportProfiles,
   onRestorePhysicsConfig,
-  onRestoreKeybindings,
   physicsConfig,
   keybindings,
   language,
+  onNavigateTab,
+  hideLineConnector = false,
 }) => {
   const isAr = language === 'ar';
-  const [subTab, setSubTab] = useState<'profiles' | 'telemetry_monitor' | 'replay_analyzer'>('profiles');
+  const [subTab, setSubTab] = useState<'profiles' | 'telemetry_monitor'>('profiles');
   const [copiedIni, setCopiedIni] = useState(false);
   const [copiedPS, setCopiedPS] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showPowerShellModal, setShowPowerShellModal] = useState(false);
-
 
   // Export & Import states
   const [showImportModal, setShowImportModal] = useState(false);
@@ -95,7 +92,47 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
   const [newTier, setNewTier] = useState<GameProfile['tier']>('Competitive 1v1');
   const [newConfigPath, setNewConfigPath] = useState('%USERPROFILE%\\Documents\\My Games\\Rocket League\\TAGame\\Config\\TAInput.ini');
 
-  const activeProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0];
+  const safeProfiles = profiles.length > 0 ? profiles : INITIAL_GAME_PROFILES;
+  const activeProfile = safeProfiles.find((p) => p.id === activeProfileId) || safeProfiles[0];
+
+  const handleSelectProfileSynced = (profile: GameProfile) => {
+    onSelectProfile(profile.id);
+    if (onRestorePhysicsConfig) {
+      onRestorePhysicsConfig({
+        ...physicsConfig,
+        internalDeadzone: profile.deadzoneOverride ?? physicsConfig.internalDeadzone,
+        aerialSense: profile.aerialSenseOverride ?? physicsConfig.aerialSense,
+      });
+    }
+  };
+
+  const handleUpdateDeadzoneSynced = (rawVal: string) => {
+    const parsed = parseFloat(rawVal);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(0.01, Math.min(0.25, Number(parsed.toFixed(2))));
+    onUpdateProfile({ ...activeProfile, deadzoneOverride: clamped });
+    onRestorePhysicsConfig?.({ ...physicsConfig, internalDeadzone: clamped });
+  };
+
+  const handleUpdateAerialSynced = (rawVal: string) => {
+    const parsed = parseFloat(rawVal);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(0.8, Math.min(3.0, Number(parsed.toFixed(2))));
+    onUpdateProfile({ ...activeProfile, aerialSenseOverride: clamped });
+    onRestorePhysicsConfig?.({ ...physicsConfig, aerialSense: clamped });
+  };
+
+  const handleUpdateClassicPhysicsField = (
+    key: 'groundSense' | 'dodgeDeadzone' | 'curveExponent',
+    rawVal: string,
+    min: number,
+    max: number
+  ) => {
+    const parsed = parseFloat(rawVal);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(min, Math.min(max, Number(parsed.toFixed(2))));
+    onRestorePhysicsConfig?.({ ...physicsConfig, [key]: clamped });
+  };
 
   const generatedIni = generateTAInputIni(activeProfile, physicsConfig, keybindings);
   const generatedPowerShell = generatePowerShellInstaller(activeProfile, generatedIni);
@@ -330,7 +367,16 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
 
   return (
     <div className="space-y-6">
-      
+      {/* Direct Line Convergence to Classic Pro Engine */}
+      {!hideLineConnector && (
+        <ClassicProLineConnector
+          currentLine="profiles"
+          language={language}
+          physicsConfig={physicsConfig}
+          onNavigateTab={onNavigateTab}
+        />
+      )}
+
       {/* Top Banner */}
       <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
         <div>
@@ -351,14 +397,14 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 flex-nowrap overflow-x-auto no-scrollbar shrink-0 max-w-full">
           {/* Export JSON Button */}
           <button
             onClick={handleExportJson}
             title={isAr ? 'تصدير كافة البروفايلات كملف JSON' : 'Export profiles as JSON backup file'}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-300 hover:text-emerald-200 border border-emerald-900/50 rounded-lg transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-300 hover:text-emerald-200 border border-emerald-900/50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Download className="w-4 h-4 text-emerald-400" />
+            <Download className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>{isAr ? 'تصدير JSON' : 'Export JSON'}</span>
           </button>
 
@@ -370,32 +416,32 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
               setImportValidation(null);
             }}
             title={isAr ? 'استيراد بروفايلات من ملف أو نص JSON والتحقق منها' : 'Import and validate profiles from JSON file or text'}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-cyan-300 hover:text-cyan-200 border border-cyan-900/50 rounded-lg transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-cyan-300 hover:text-cyan-200 border border-cyan-900/50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Upload className="w-4 h-4 text-cyan-400" />
+            <Upload className="w-4 h-4 text-cyan-400 shrink-0" />
             <span>{isAr ? 'استيراد JSON' : 'Import JSON'}</span>
           </button>
 
           {/* PowerShell Deployer Button */}
           <button
             onClick={() => setShowPowerShellModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white rounded-lg transition-all shadow-md shadow-cyan-950/40 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white rounded-lg transition-all shadow-md shadow-cyan-950/40 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Terminal className="w-4 h-4" />
+            <Terminal className="w-4 h-4 shrink-0" />
             <span>PowerShell Deployer</span>
           </button>
 
           <button
             onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
             <span>{isAr ? 'إضافة بروفايل RL' : 'Add RL Profile'}</span>
           </button>
         </div>
       </div>
 
-      {/* Sub-tab Navigation (Profiles & INI vs Replay Analyzer) */}
+      {/* Sub-tab Navigation (Profiles & INI vs DirectX & Telemetry Monitor) */}
       <div className="flex items-center gap-2 border-b border-slate-800 pb-2 overflow-x-auto no-scrollbar">
         <button
           onClick={() => setSubTab('profiles')}
@@ -420,18 +466,6 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
           <Activity className="w-4 h-4" />
           <span>{isAr ? 'مراقب DirectX والاتصال الحي' : 'DirectX & Telemetry Monitor'}</span>
         </button>
-
-        <button
-          onClick={() => setSubTab('replay_analyzer')}
-          className={`flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer font-mono whitespace-nowrap ${
-            subTab === 'replay_analyzer'
-              ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-950/30'
-              : 'text-slate-400 hover:text-white bg-slate-900 border border-slate-800'
-          }`}
-        >
-          <FileSearch className="w-4 h-4" />
-          <span>{isAr ? 'تحليل الريبلايات (.replay) والربط الدقيق' : 'Replay Analysis & TAInput Correlation'}</span>
-        </button>
       </div>
 
       {/* SUBTAB: TELEMETRY & DIRECTX MONITOR */}
@@ -442,25 +476,16 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
         />
       )}
 
-      {/* SUBTAB 2: REPLAY ANALYZER */}
-      {subTab === 'replay_analyzer' && (
-        <ReplayAnalyzer
-          physicsConfig={physicsConfig}
-          keybindings={keybindings}
-          language={language}
-        />
-      )}
-
-      {/* SUBTAB 3: PURE ROCKET LEAGUE COMPETITIVE PROFILE CARDS */}
+      {/* SUBTAB 2: PURE ROCKET LEAGUE COMPETITIVE PROFILE CARDS */}
       {subTab === 'profiles' && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {profiles.map((p) => {
-          const isSelected = p.id === activeProfileId;
+        {safeProfiles.map((p) => {
+          const isSelected = p.id === activeProfile.id;
           return (
             <div
               key={p.id}
-              onClick={() => onSelectProfile(p.id)}
+              onClick={() => handleSelectProfileSynced(p)}
               className={`p-4 rounded-xl border transition-all cursor-pointer relative ${
                 isSelected
                   ? 'bg-slate-800/90 border-cyan-500 shadow-lg shadow-cyan-950/30'
@@ -540,38 +565,79 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
             </p>
           </div>
 
-          {/* Overrides: Deadzone & Aerial Sense */}
+          {/* Overrides: Deadzone, Aerial & Classic Pro Engine Synced Params */}
           <div className="grid grid-cols-2 gap-3 pt-1">
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-300">
-                {isAr ? 'المنطقة الميتة للبروفايل' : 'Profile Deadzone'}
+                {isAr ? 'المنطقة الميتة (Classic Pro)' : 'Internal Deadzone'}
               </label>
               <input
                 type="number"
                 step="0.01"
                 min="0.01"
                 max="0.25"
-                value={activeProfile.deadzoneOverride}
-                onChange={(e) => onUpdateProfile({ ...activeProfile, deadzoneOverride: parseFloat(e.target.value) || 0.05 })}
-                className="w-full bg-slate-950 border border-slate-700 text-xs font-mono text-cyan-400 rounded-lg px-3 py-2 outline-none"
+                value={physicsConfig.internalDeadzone}
+                onChange={(e) => handleUpdateDeadzoneSynced(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 text-xs font-mono tabular-nums text-cyan-400 rounded-lg px-3 py-2 outline-none focus:border-cyan-400"
               />
             </div>
 
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-300">
-                {isAr ? 'حساسية الجو للبروفايل' : 'Aerial Sensitivity'}
+                {isAr ? 'الحساسية الجوية (Classic Pro)' : 'Aerial Sensitivity'}
               </label>
               <input
                 type="number"
                 step="0.05"
                 min="0.80"
-                max="2.50"
-                value={activeProfile.aerialSenseOverride}
-                onChange={(e) => onUpdateProfile({ ...activeProfile, aerialSenseOverride: parseFloat(e.target.value) || 1.50 })}
-                className="w-full bg-slate-950 border border-slate-700 text-xs font-mono text-amber-400 rounded-lg px-3 py-2 outline-none"
+                max="3.00"
+                value={physicsConfig.aerialSense}
+                onChange={(e) => handleUpdateAerialSynced(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 text-xs font-mono tabular-nums text-amber-400 rounded-lg px-3 py-2 outline-none focus:border-amber-400"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-300">
+                {isAr ? 'الحساسية الأرضية' : 'Ground Sensitivity'}
+              </label>
+              <input
+                type="number"
+                step="0.05"
+                min="1.00"
+                max="3.00"
+                value={physicsConfig.groundSense}
+                onChange={(e) => handleUpdateClassicPhysicsField('groundSense', e.target.value, 1.0, 3.0)}
+                className="w-full bg-slate-950 border border-slate-700 text-xs font-mono tabular-nums text-emerald-400 rounded-lg px-3 py-2 outline-none focus:border-emerald-400"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-300">
+                {isAr ? 'عتبة الفليب دودج' : 'Dodge Threshold'}
+              </label>
+              <input
+                type="number"
+                step="0.05"
+                min="0.05"
+                max="0.90"
+                value={physicsConfig.dodgeDeadzone}
+                onChange={(e) => handleUpdateClassicPhysicsField('dodgeDeadzone', e.target.value, 0.05, 0.9)}
+                className="w-full bg-slate-950 border border-slate-700 text-xs font-mono tabular-nums text-purple-300 rounded-lg px-3 py-2 outline-none focus:border-purple-400"
               />
             </div>
           </div>
+
+          {onNavigateTab && !hideLineConnector && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('classic_pro')}
+              className="w-full py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Rocket className="w-3.5 h-3.5 text-cyan-400" />
+              <span>{isAr ? 'فتح المعايرة الكاملة في Classic Pro Engine' : 'Open Full Curve Calibration in Classic Pro Engine'}</span>
+            </button>
+          )}
 
 
 
@@ -655,11 +721,13 @@ export const TauriInputProfileManager: React.FC<TauriInputProfileManagerProps> =
             {generatedIni}
           </pre>
 
-          <div className="text-[11px] text-slate-500 flex items-center justify-between">
+          <div className="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
             <span>
-              {isAr ? 'مضبوط خصيصاً لروكيت ليج: Space = Camera Switch، القفز والبوست في لوجيتك G.' : 'RLCS Tuned: Space = Ball Cam, G1 Boost, G2 Jump, G3 Rear Camera.'}
+              {isAr
+                ? `متزامن لحظياً مع Classic Pro Engine · ${keybindings.length} مفتاح مربوط · DZ ${physicsConfig.internalDeadzone.toFixed(2)}`
+                : `Live-synced with Classic Pro Engine · ${keybindings.length} bindings · DZ ${physicsConfig.internalDeadzone.toFixed(2)}`}
             </span>
-            <span className="font-mono text-slate-400">
+            <span className="text-slate-400">
               {generatedIni.split('\n').length} lines
             </span>
           </div>

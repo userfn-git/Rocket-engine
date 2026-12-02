@@ -53,26 +53,27 @@ test('Dual-Stack Localhost Bridge detects environment and provides standalone se
   assert.ok(diag.databasePath.length > 0, 'Database path must be reported');
 });
 
-test('Standalone Windows 11 EXE Packaging Kit removes legacy .bat and generates synced build_windows_exe.ps1 + AppxManifest', () => {
+test('Standalone Windows 11 EXE Packaging Kit removes legacy .bat and generates synced ClassicPro.ps1 + AppxManifest', () => {
   const bundle = generateStandalonePackagingBundle();
   assert.equal('buildBat' in bundle, false, 'Legacy buildBat property must be removed');
-  assert.ok(bundle.buildPs1.includes('\r\n'), 'build_windows_exe.ps1 must use Windows CRLF line endings');
-  assert.ok(bundle.buildPs1.includes('function Log-Message'), 'build_windows_exe.ps1 must use centralized Log-Message logger');
-  assert.ok(bundle.buildPs1.includes('Remove-ObsoleteBatchScripts'), 'build_windows_exe.ps1 must remove stale build_windows_exe*.bat duplicates');
-  assert.ok(bundle.buildPs1.includes('FNPRO_ENGINE_HOME'), 'build_windows_exe.ps1 must resolve and persist FNPRO_ENGINE_HOME');
-  assert.ok(bundle.buildPs1.includes('Expand-Archive'), 'build_windows_exe.ps1 must auto-extract sibling ZIP archives when placed in Downloads');
-  assert.ok(bundle.buildPs1.includes('npx tauri build'), 'build_windows_exe.ps1 must invoke local @tauri-apps/cli');
-  assert.ok(bundle.buildPs1.includes('cargo tauri build'), 'build_windows_exe.ps1 must keep cargo tauri fallback');
-  assert.ok(bundle.msixManifest.includes('RocketLeagueProfessionalMasterEngine'), 'MSIX manifest must contain unified engine title');
+  assert.ok(bundle.buildPs1.includes('\r\n'), 'ClassicPro.ps1 must use Windows CRLF line endings');
+  assert.ok(bundle.buildPs1.includes('function Log-Message'), 'ClassicPro.ps1 must use centralized Log-Message logger');
+  assert.ok(bundle.buildPs1.includes('Remove-ObsoleteBatchScripts'), 'ClassicPro.ps1 must remove stale build_windows_exe*.bat duplicates');
+  assert.ok(bundle.buildPs1.includes('FNPRO_ENGINE_HOME'), 'ClassicPro.ps1 must resolve and persist FNPRO_ENGINE_HOME');
+  assert.ok(bundle.buildPs1.includes('Expand-Archive'), 'ClassicPro.ps1 must auto-extract sibling ZIP archives when placed in Downloads');
+  assert.ok(bundle.buildPs1.includes('npx tauri build'), 'ClassicPro.ps1 must invoke local @tauri-apps/cli');
+  assert.ok(bundle.buildPs1.includes('cargo tauri build'), 'ClassicPro.ps1 must keep cargo tauri fallback');
+  assert.ok(bundle.msixManifest.includes('Rocket-engine'), 'MSIX manifest must contain unified Rocket-engine title');
+  assert.ok(bundle.msixManifest.includes('Rocket-engine.exe'), 'MSIX manifest must target Rocket-engine.exe');
   assert.ok(bundle.instructionsAr.includes('ويندوز 11'), 'Arabic instructions must explain Windows 11 packaging');
 
-  // Ensure legacy .bat is deleted and root build_windows_exe.ps1 matches generated bundle
+  // Ensure legacy .bat is deleted and root ClassicPro.ps1 matches generated bundle
   const rootBatPath = path.resolve(process.cwd(), 'build_windows_exe.bat');
   assert.equal(fs.existsSync(rootBatPath), false, 'Legacy root build_windows_exe.bat must be deleted');
 
-  const rootPs1Path = path.resolve(process.cwd(), 'build_windows_exe.ps1');
-  assert.ok(fs.existsSync(rootPs1Path), 'Root build_windows_exe.ps1 must exist on disk');
+  const rootPs1Path = path.resolve(process.cwd(), 'ClassicPro.ps1');
+  assert.ok(fs.existsSync(rootPs1Path), 'Root ClassicPro.ps1 must exist on disk');
   const rootPs1Content = fs.readFileSync(rootPs1Path, 'utf8');
-  assert.equal(rootPs1Content, bundle.buildPs1, 'Root build_windows_exe.ps1 must stay synced with generateStandalonePackagingBundle().buildPs1');
+  assert.equal(rootPs1Content, bundle.buildPs1, 'Root ClassicPro.ps1 must stay synced with generateStandalonePackagingBundle().buildPs1');
 });
 

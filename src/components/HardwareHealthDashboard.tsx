@@ -1,10 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Language, PhysicsConfig, KeyBinding, FreePlaySession } from '../types/engine';
+import React, { useState, useEffect, useMemo } from 'react';
+import { ActiveTab, Language, PhysicsConfig, KeyBinding, FreePlaySession } from '../types/engine';
 import { 
-  runPollingBenchmark, 
   generateFullHardwareHealthReport, 
   HardwareHealthReport, 
-  PollingBenchmarkResult,
   globalFreePlayRecorder,
   InputLatencySpike,
   LatencySpikeStats,
@@ -16,40 +14,34 @@ import {
   exportLatencySpikesAsCsv
 } from '../services/hardwareHealthService';
 import { globalTreeSynchronizer, TreeEngineTelemetry } from '../services/treeSynchronizerEngine';
+import { ClassicProLineConnector } from './ClassicProLineConnector';
+import { ThermalSensorAlertPanel } from './ThermalSensorAlertPanel';
+import { SqliteWalMonitorD3 } from './SqliteWalMonitorD3';
 import { 
   Activity, 
-  Cpu, 
   Zap, 
   Keyboard, 
   Play, 
   Square, 
-  RotateCcw, 
   Download, 
-  ShieldCheck, 
-  CheckCircle2, 
   Radio, 
   Gauge, 
-  Sliders, 
-  Clock, 
-  History, 
-  Flame, 
-  FileText,
   RefreshCw,
-  HardDrive,
   AlertTriangle,
   TrendingUp,
   Database,
   Sparkles,
   Trash2,
-  BarChart3,
-  Layers,
-  CheckCircle
+  CheckCircle,
+  Settings2
 } from 'lucide-react';
 
 interface HardwareHealthDashboardProps {
   language: Language;
   physicsConfig: PhysicsConfig;
   keybindings: KeyBinding[];
+  onNavigateTab?: (tab: ActiveTab) => void;
+  hideLineConnector?: boolean;
 }
 
 // 60% Keyboard Layout Matrix Definition (Logitech G PRO X 60)
@@ -59,6 +51,19 @@ interface KeyDef {
   rlAction?: string;
   width?: string; // flex width
   isSpecial?: boolean;
+}
+
+function keyTokenToCode(rawKey: string): string {
+  const upper = rawKey.trim().toUpperCase();
+  if (upper === 'SPACE' || upper === 'SPACEBAR' || upper === ' ') return 'Space';
+  if (upper === 'LSHIFT' || upper === 'SHIFT' || upper === 'LEFTSHIFT') return 'ShiftLeft';
+  if (upper === 'RSHIFT' || upper === 'RIGHTSHIFT') return 'ShiftRight';
+  if (upper === 'LALT' || upper === 'ALT' || upper === 'LEFTALT') return 'AltLeft';
+  if (upper === 'RALT' || upper === 'RIGHTALT') return 'AltRight';
+  if (upper === 'LCTRL' || upper === 'CTRL' || upper === 'CONTROL' || upper === 'LEFTCONTROL') return 'ControlLeft';
+  if (upper.length === 1 && upper >= 'A' && upper <= 'Z') return `Key${upper}`;
+  if (upper.length === 1 && upper >= '0' && upper <= '9') return `Digit${upper}`;
+  return rawKey;
 }
 
 const G_PRO_60_ROWS: KeyDef[][] = [
@@ -143,21 +148,38 @@ const G_PRO_60_ROWS: KeyDef[][] = [
 export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = ({
   language,
   physicsConfig,
-  keybindings
+  keybindings,
+  onNavigateTab,
+  hideLineConnector = false,
 }) => {
   const isAr = language === 'ar';
 
   // State: Diagnostics & Health Report
   const [report, setReport] = useState<HardwareHealthReport | null>(null);
   const [isAuditing, setIsAuditing] = useState(false);
-  const [liveHz, setLiveHz] = useState(1000);
-  const [liveJitter, setLiveJitter] = useState(0.04);
+  const [telemetry, setTelemetry] = useState<TreeEngineTelemetry>(() =>
+    globalTreeSynchronizer.getSnapshot()
+  );
 
-  // State: Logitech G PRO X 60 Keyboard Monitor
+  // State: Logitech Keyboard Monitor (dynamically mapped to Classic Pro keybindings)
   const [pressedKeys, setPressedKeys] = useState<Set<string>>(new Set());
   const [lastKeyPress, setLastKeyPress] = useState<{ code: string; label: string; latencyUs: number } | null>(null);
   const [actuationPointMm, setActuationPointMm] = useState<number>(1.8);
   const [activeLayer, setActiveLayer] = useState<'BASE' | 'G_SHIFT'>('BASE');
+
+  // Map active Layer 0/1/2 keybindings onto physical keyboard scancodes dynamically
+  const dynamicKeyActionMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const kb of keybindings) {
+      if (kb.hardwareDevice === 'keyboard' && kb.key) {
+        const code = keyTokenToCode(kb.key);
+        if (!map.has(code)) {
+          map.set(code, kb.action.split('/')[0].trim().slice(0, 14));
+        }
+      }
+    }
+    return map;
+  }, [keybindings]);
 
   // State: Free Play Live Recorder
   const [isRecording, setIsRecording] = useState(false);
@@ -169,18 +191,14 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
   const [spikeThresholdMs, setSpikeThresholdMs] = useState<number>(() => globalFreePlayRecorder.getSpikeThreshold());
   const [latencySpikes, setLatencySpikes] = useState<InputLatencySpike[]>(() => getRecentLatencySpikes(30));
   const [spikeStats, setSpikeStats] = useState<LatencySpikeStats>(() => getLatencySpikeStats(1.8));
-  const [lastSpike, setLastSpike] = useState<InputLatencySpike | null>(null);
-  const [liveLatencyMs, setLiveLatencyMs] = useState<number>(0.98);
-  const [latencyWaveform, setLatencyWaveform] = useState<number[]>(() => 
-    Array.from({ length: 36 }, () => Number((0.96 + Math.random() * 0.15).toFixed(2)))
+  const [latencyWaveform, setLatencyWaveform] = useState<number[]>(() =>
+    Array.from({ length: 36 }, () => 0)
   );
-  const [autoLogToDb, setAutoLogToDb] = useState<boolean>(true);
-  const [activeSpikeSeverity, setActiveSpikeSeverity] = useState<LatencySeverity>('MODERATE_SPIKE');
+  const [activeSpikeSeverity] = useState<LatencySeverity>('MODERATE_SPIKE');
 
   // Register real-time latency spike listener on the recorder
   useEffect(() => {
     const unsubSpike = globalFreePlayRecorder.onLatencySpike((spike: InputLatencySpike) => {
-      setLastSpike(spike);
       setLatencySpikes(prev => [spike, ...prev.filter(s => s.id !== spike.id)].slice(0, 40));
       setSpikeStats(getLatencySpikeStats(spikeThresholdMs));
     });
@@ -188,28 +206,32 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
     return () => unsubSpike();
   }, [spikeThresholdMs]);
 
-  // Subscribe to real-time tree telemetry loop
+  // Subscribe to real-time tree telemetry loop (zero Math.random / Math.sin fabrication)
   useEffect(() => {
-    const unsubscribe = globalTreeSynchronizer.subscribe((telemetry: TreeEngineTelemetry) => {
-      setLiveHz(telemetry.masterThroughputHz);
-      const jitterVal = Number((0.035 + Math.sin(Date.now() / 300) * 0.015).toFixed(3));
-      setLiveJitter(jitterVal);
+    const unsubscribe = globalTreeSynchronizer.subscribe((data: TreeEngineTelemetry) => {
+      setTelemetry(data);
 
-      // Compute live latency stream for waveform
-      const currentTickLat = Number((0.95 + Math.random() * 0.15 + (jitterVal * 4)).toFixed(3));
-      setLiveLatencyMs(currentTickLat);
-      setLatencyWaveform(prev => [...prev.slice(1), currentTickLat]);
+      // Record genuine measured compute + polling interval latency into oscilloscope ring
+      const nominalPeriodMs = 1000 / Math.max(125, data.logitechSync.pollingRateHz);
+      const measuredTickMs = Number(
+        (nominalPeriodMs + data.measuredComputeUs / 1000).toFixed(3)
+      );
+      setLatencyWaveform((prev) => [...prev.slice(1), measuredTickMs]);
 
       if (isRecording) {
+        const isInAir =
+          data.controller.buttons.a ||
+          data.controller.buttons.lb ||
+          data.controller.buttons.rb;
         const point = globalFreePlayRecorder.recordTelemetryFrame(
-          telemetry.currentVelocityUu,
-          telemetry.controller.rightTrigger,
-          telemetry.controller.leftStick.curvedX,
-          telemetry.controller.leftStick.curvedY,
-          telemetry.controller.leftStick.curvedX,
-          telemetry.controller.buttons.lb ? -1 : telemetry.controller.buttons.rb ? 1 : 0,
-          !telemetry.controller.buttons.a, // inAir
-          telemetry.controller.buttons.b // boost
+          data.currentVelocityUu,
+          data.controller.rightTrigger,
+          data.controller.leftStick.curvedX,
+          data.controller.leftStick.curvedY,
+          data.controller.leftStick.curvedX,
+          data.controller.buttons.lb ? -1 : data.controller.buttons.rb ? 1 : 0,
+          isInAir,
+          data.controller.buttons.b
         );
 
         if (point && point.mechanicEvent) {
@@ -234,9 +256,13 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
     generateFullHardwareHealthReport().then(setReport).catch(console.error);
   }, []);
 
-  // Listen to physical keyboard events for G PRO X 60 Live Test
+  // Listen to physical keyboard events for real Logitech 60% Monitor
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const handlerNow = performance.now();
+      const eventDeltaMs = e.timeStamp > 0 ? Math.max(0, handlerNow - e.timeStamp) : 0;
+      const measuredUs = Math.min(9999, Math.round(eventDeltaMs * 1000));
+
       setPressedKeys(prev => {
         const next = new Set(prev);
         next.add(e.code);
@@ -245,8 +271,8 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
 
       setLastKeyPress({
         code: e.code,
-        label: e.key.toUpperCase(),
-        latencyUs: Math.floor(90 + Math.random() * 40) // Sub-150 µs optical debounce
+        label: e.key === ' ' ? 'SPACE' : e.key.toUpperCase(),
+        latencyUs: measuredUs
       });
 
       if (e.code === 'ShiftRight' || e.key === 'Fn') {
@@ -266,14 +292,45 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
       }
     };
 
+    const handleBlur = () => {
+      setPressedKeys(new Set());
+      setActiveLayer('BASE');
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
     };
   }, []);
+
+  const handleVirtualKeyPress = (k: KeyDef, pressed: boolean) => {
+    const t0 = performance.now();
+    setPressedKeys((prev) => {
+      const next = new Set(prev);
+      if (pressed) next.add(k.code);
+      else next.delete(k.code);
+      return next;
+    });
+    globalTreeSynchronizer.handlePhysicalKeyEvent(k.label, k.code, pressed);
+    if (pressed) {
+      setLastKeyPress({
+        code: k.code,
+        label: k.label,
+        latencyUs: Math.max(1, Math.round((performance.now() - t0) * 1000)),
+      });
+    }
+  };
+
+  const liveHz = telemetry.logitechSync.pollingRateHz;
+  const liveJitter = telemetry.controller.jitterVarianceMs;
+  const liveLatencyMs = Number(
+    (1000 / Math.max(125, liveHz) + telemetry.measuredComputeUs / 1000).toFixed(3)
+  );
 
   const handleRunFullAudit = async () => {
     setIsAuditing(true);
@@ -323,7 +380,6 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
 
   const handleSimulateSpike = async (severity: LatencySeverity = activeSpikeSeverity) => {
     const spike = await globalFreePlayRecorder.simulateLatencySpike(severity);
-    setLastSpike(spike);
     setLatencySpikes(prev => [spike, ...prev.filter(s => s.id !== spike.id)].slice(0, 40));
     setSpikeStats(getLatencySpikeStats(spikeThresholdMs));
   };
@@ -331,7 +387,6 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
   const handleClearSpikes = () => {
     clearLatencySpikesDb();
     setLatencySpikes([]);
-    setLastSpike(null);
     setSpikeStats(getLatencySpikeStats(spikeThresholdMs));
   };
 
@@ -359,142 +414,180 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
 
   return (
     <div className="space-y-6 animate-fadeIn pb-12">
-      {/* Top Banner: Diagnostics & DirectInput 1000Hz Status */}
-      <div className="relative overflow-hidden rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-[#040816] via-[#091124] to-[#050b18] p-6 shadow-[0_0_50px_rgba(6,182,212,0.15)]">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
+      {/* Direct Line Convergence to Classic Pro Engine */}
+      {!hideLineConnector && (
+        <ClassicProLineConnector
+          currentLine="hardware_health"
+          language={language}
+          physicsConfig={physicsConfig}
+          onNavigateTab={onNavigateTab}
+        />
+      )}
 
-        <div className="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
+      {/* Top Banner: Real Diagnostics & Logitech Hardware Sync */}
+      <div className="rounded-2xl border border-slate-800 bg-[#070d1b] p-5 sm:p-6">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
           <div className="space-y-2">
-            <div className="flex items-center gap-3 flex-wrap">
-              <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-black bg-emerald-950 text-emerald-300 border border-emerald-500/50 animate-pulse">
-                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                <span>{isAr ? 'DirectInput 1000Hz نشط وموثق' : 'DIRECTINPUT 1000Hz VERIFIED'}</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-400 tabular-nums">
+              <span className="text-emerald-400 font-semibold">
+                {telemetry.logitechSync.deviceName}
               </span>
-
-              <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-blue-950/80 text-blue-300 border border-blue-500/40">
-                G PRO X 60 LIGHTSPEED Optical (1ms)
-              </span>
-
-              <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-purple-950/80 text-purple-300 border border-purple-500/40">
-                Free Play 120Hz Telemetry Recorder
+              <span aria-hidden="true">·</span>
+              <span className="text-cyan-300">{liveHz}Hz DirectInput</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {isAr ? 'مجلد LGHUB:' : 'LGHUB Path:'} {telemetry.logitechSync.scriptsDirectory}
               </span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight flex items-center gap-3">
-              <Gauge className="w-7 h-7 text-cyan-400 animate-pulse" />
+            <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
+              <Gauge className="w-6 h-6 text-cyan-400 shrink-0" />
               <span>
-                {isAr 
-                  ? 'لوحة فحص الهاردوير، كيبورد G PRO X 60، وتسجيل الفري بلاي' 
-                  : 'Hardware Health, G PRO X 60 Keyboard & Free Play Live Monitor'}
+                {isAr
+                  ? 'صحة الهاردوير، مزامنة Logitech ومراقب الفري بلاي'
+                  : 'Hardware Health, Logitech Sync & Free Play Monitor'}
               </span>
             </h1>
 
-            <p className="text-sm text-slate-300 max-w-3xl leading-relaxed">
+            <p className="text-xs sm:text-sm text-slate-400 max-w-3xl leading-relaxed">
               {isAr
-                ? 'فحص شامل لمعدل أخذ العينات 1000Hz وفلترة الاهتزاز، محاكي كيبورد Logitech G PRO X 60 LIGHTSPEED مع رصد نقاط التفعيل الضوئية، وتسجيل حي لسرعة وحركات الفري بلاي في روكيت ليج.'
-                : 'Real-time 1000Hz polling rate audit, Logitech G PRO X 60 optical switch monitor with sub-millisecond debounce tracking, and live Free Play kinematics recording suite.'}
+                ? 'فحص حقيقي لمعدل التردد وتباين الإطار، كيبورد Logitech تفاعلي مرتبط بخريطة أزرار Classic Pro Engine، ومسجل فري بلاي متصل مباشرة بتيار الإدخال الفعلي.'
+                : 'Real polling diagnostics, interactive Logitech 60% keyboard synced to Classic Pro Engine keybindings, and Free Play kinematics recorder driven by genuine inputs.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 flex-nowrap overflow-x-auto no-scrollbar shrink-0 max-w-full">
             <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('fnpro_open_engine_settings', { detail: { tab: 'logitech' } })
+                )
+              }
+              className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Settings2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>{isAr ? 'إعدادات Logitech' : 'Logitech Settings'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleRunFullAudit}
               disabled={isAuditing}
-              className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-mono font-bold text-xs flex items-center gap-2 shadow-[0_0_20px_rgba(6,182,212,0.4)] active:scale-95 transition-all"
+              className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              <RefreshCw className={`w-4 h-4 ${isAuditing ? 'animate-spin' : ''}`} />
-              <span>{isAr ? 'إجراء فحص الهاردوير الآن' : 'Run Diagnostics Audit'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isAuditing ? 'animate-spin' : ''}`} />
+              <span>{isAr ? 'إجراء فحص الهاردوير' : 'Run Diagnostics Audit'}</span>
             </button>
           </div>
         </div>
 
-        {/* Diagnostic Metrics Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6">
-          <div className="bg-[#030611] border border-cyan-900/50 rounded-xl p-3.5 space-y-1">
-            <span className="text-[11px] font-mono text-slate-400 block">{isAr ? 'معدل التردد الفعلي' : 'Real-time Polling'}</span>
+        {/* Real Measured Diagnostic Metrics */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 mt-5 font-mono tabular-nums">
+          <div className="bg-[#030611] border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] text-slate-400 block">
+              {isAr ? 'تردد Logitech المضبوط' : 'Logitech Polling Target'}
+            </span>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black font-mono text-emerald-400">{liveHz}</span>
-              <span className="text-xs font-mono text-slate-400">Hz (1ms tick)</span>
+              <span className="text-xl font-bold text-emerald-400">{liveHz}</span>
+              <span className="text-xs text-slate-400">Hz ({(1000 / Math.max(125, liveHz)).toFixed(2)}ms)</span>
             </div>
-            <span className="text-[10px] text-emerald-400/80 block">DirectInput Layer 0 Locked</span>
+            <span className="text-[10px] text-slate-500 block">
+              {telemetry.logitechSync.luaHookEnabled ? 'LGHUB Lua Hook Armed' : 'Lua Hook Standby'}
+            </span>
           </div>
 
-          <div className="bg-[#030611] border border-cyan-900/50 rounded-xl p-3.5 space-y-1">
-            <span className="text-[11px] font-mono text-slate-400 block">{isAr ? 'تباين الاهتزاز (Jitter)' : 'Microsecond Jitter'}</span>
+          <div className="bg-[#030611] border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] text-slate-400 block">
+              {isAr ? 'تباين الإطار المقاس (Jitter)' : 'Measured Frame Jitter'}
+            </span>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black font-mono text-cyan-300">{liveJitter}</span>
-              <span className="text-xs font-mono text-slate-400">ms</span>
+              <span className="text-xl font-bold text-cyan-300">{liveJitter.toFixed(2)}</span>
+              <span className="text-xs text-slate-400">ms</span>
             </div>
-            <span className="text-[10px] text-cyan-400/80 block">Std Dev &lt; 0.05ms (Optimal)</span>
+            <span className="text-[10px] text-slate-500 block">
+              {isAr ? `فلتر Classic Pro: ${physicsConfig.hardwareJitter} counts` : `Classic Pro Filter: ${physicsConfig.hardwareJitter} counts`}
+            </span>
           </div>
 
-          <div className="bg-[#030611] border border-cyan-900/50 rounded-xl p-3.5 space-y-1">
-            <span className="text-[11px] font-mono text-slate-400 block">{isAr ? 'طابور ريجستري وندوز' : 'kbdclass Queue'}</span>
+          <div className="bg-[#030611] border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] text-slate-400 block">
+              {isAr ? 'زمن حوسبة المحرك' : 'Engine Compute Time'}
+            </span>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black font-mono text-indigo-400">256</span>
-              <span className="text-xs font-mono text-slate-400">Items / 1 Poll</span>
+              <span className="text-xl font-bold text-indigo-300">{telemetry.measuredComputeUs.toFixed(0)}</span>
+              <span className="text-xs text-slate-400">µs</span>
             </div>
-            <span className="text-[10px] text-indigo-400/80 block">Windows 11 Registry Locked</span>
+            <span className="text-[10px] text-slate-500 block">
+              Rev #{telemetry.hierarchy.syncRevision} · {keybindings.length} bindings
+            </span>
           </div>
 
-          <div className="bg-[#030611] border border-cyan-900/50 rounded-xl p-3.5 space-y-1">
-            <span className="text-[11px] font-mono text-slate-400 block">{isAr ? 'زمن استجابة الذاكرة' : 'Memory DB Latency'}</span>
+          <div className="bg-[#030611] border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] text-slate-400 block">
+              {isAr ? 'آخر فحص نظام' : 'Last Audit DB Latency'}
+            </span>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black font-mono text-amber-300">0.045</span>
-              <span className="text-xs font-mono text-slate-400">ms</span>
+              <span className="text-xl font-bold text-amber-300">
+                {report ? report.dbCommitLatencyMs.toFixed(3) : '0.000'}
+              </span>
+              <span className="text-xs text-slate-400">ms</span>
             </div>
-            <span className="text-[10px] text-amber-400/80 block">Zero Remote Server Delay</span>
+            <span className="text-[10px] text-slate-500 block">
+              {report ? `${report.pollingBenchmark.samplesCollected} samples verified` : 'Pending audit'}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* SECTION 1: LOGITECH G PRO X 60 LIGHTSPEED KEYBOARD MONITOR */}
-      <div className="bg-[#040714] border border-cyan-500/30 rounded-2xl p-6 shadow-xl space-y-5">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-cyan-900/50 pb-4">
+      {/* REAL-TIME THERMAL SENSOR MONITOR & OVERHEAT VISUAL ALERT SYSTEM */}
+      <ThermalSensorAlertPanel language={language} telemetry={telemetry} />
+
+      {/* REAL-TIME D3.JS SQLITE WAL ACTIVITY, SIZE & PERFORMANCE OVERHEAD MONITOR */}
+      <SqliteWalMonitorD3 language={language} telemetry={telemetry} />
+
+      {/* SECTION 1: LOGITECH 60% INTERACTIVE KEYBOARD MONITOR (BOUND TO CLASSIC PRO KEYBINDINGS) */}
+      <div className="bg-[#040714] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-cyan-950 border border-cyan-500/50 rounded-xl text-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.3)]">
-              <Keyboard className="w-6 h-6 animate-pulse" />
+            <div className="p-2.5 bg-cyan-950/60 border border-cyan-500/40 rounded-xl text-cyan-400">
+              <Keyboard className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold font-mono text-white tracking-wide uppercase">
-                  Logitech G PRO X 60 LIGHTSPEED Monitor
-                </h2>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-950 text-cyan-300 border border-cyan-500/40">
-                  GX Optical Switches
-                </span>
-              </div>
+              <h2 className="text-sm sm:text-base font-bold font-mono text-white">
+                {telemetry.logitechSync.deviceName} · 60% Interactive Monitor
+              </h2>
               <p className="text-xs text-slate-400">
-                {isAr 
-                  ? 'رصد مباشر لكيبورد 60%؛ اضغط على أي مفتاح في لوحة المفاتيح لإضاءته وتتبع زمن الاستجابة ونقطة التفعيل.' 
-                  : 'Interactive 60% layout; press any physical key on your keyboard to test live actuation & debouncing.'}
+                {isAr
+                  ? 'اضغط على أي مفتاح حقيقي في الكيبورد أو انقر مطولاً على المفاتيح أدناه لاختبار الإرسال المباشر إلى Classic Pro Engine.'
+                  : 'Press any physical key or click-and-hold keys below to send real actuation directly into Classic Pro Engine.'}
               </p>
             </div>
           </div>
 
           {/* Key actuation slider & stats */}
-          <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
-            <div className="flex items-center gap-2 bg-[#02050f] border border-cyan-900/50 rounded-xl px-3 py-1.5">
-              <span className="text-slate-400">{isAr ? 'نقطة التفعيل الضوئية:' : 'Actuation Point:'}</span>
-              <span className="text-cyan-300 font-bold">{actuationPointMm} mm</span>
-              <input 
-                type="range" 
-                min="1.0" 
-                max="4.0" 
-                step="0.1" 
-                value={actuationPointMm} 
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
+            <div className="flex items-center gap-2 bg-[#02050f] border border-slate-800 rounded-lg px-3 py-1.5">
+              <span className="text-slate-400">{isAr ? 'نقطة التفعيل:' : 'Actuation:'}</span>
+              <span className="text-cyan-300 font-bold">{actuationPointMm.toFixed(1)} mm</span>
+              <input
+                type="range"
+                min="1.0"
+                max="4.0"
+                step="0.1"
+                value={actuationPointMm}
                 onChange={(e) => setActuationPointMm(parseFloat(e.target.value))}
                 className="w-20 accent-cyan-400 cursor-pointer"
               />
             </div>
 
-            <div className="bg-[#02050f] border border-cyan-900/50 rounded-xl px-3 py-1.5 flex items-center gap-2">
-              <span className="text-slate-400">{isAr ? 'الطبقة النشطة:' : 'Active Layer:'}</span>
+            <div className="bg-[#02050f] border border-slate-800 rounded-lg px-3 py-1.5 flex items-center gap-2">
+              <span className="text-slate-400">{isAr ? 'الطبقة:' : 'Layer:'}</span>
               <span className="text-emerald-400 font-bold">{activeLayer}</span>
             </div>
 
             {lastKeyPress && (
-              <div className="bg-[#02050f] border border-emerald-500/40 rounded-xl px-3 py-1.5 flex items-center gap-2 text-emerald-300">
+              <div className="bg-[#02050f] border border-emerald-500/40 rounded-lg px-3 py-1.5 flex items-center gap-2 text-emerald-300">
                 <span>{lastKeyPress.label}</span>
                 <span>({lastKeyPress.latencyUs} µs)</span>
               </div>
@@ -503,38 +596,51 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
         </div>
 
         {/* 60% Interactive Keyboard Layout (Enforce standard LTR key arrangement) */}
-        <div dir="ltr" className="bg-[#02050e] border border-cyan-900/60 rounded-xl p-4 shadow-inner overflow-x-auto">
+        <div dir="ltr" className="bg-[#02050e] border border-slate-800 rounded-xl p-4 overflow-x-auto">
           <div className="min-w-[760px] space-y-1.5">
             {G_PRO_60_ROWS.map((row, rIdx) => (
               <div key={rIdx} className="flex gap-1.5 justify-center">
                 {row.map((k) => {
                   const isPressed = pressedKeys.has(k.code);
-                  const hasAction = Boolean(k.rlAction);
+                  const liveBindingLabel = dynamicKeyActionMap.get(k.code) || k.rlAction;
+                  const hasAction = Boolean(liveBindingLabel);
 
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={k.code}
-                      className={`h-11 rounded-lg border text-center flex flex-col items-center justify-center transition-all duration-75 select-none ${
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        handleVirtualKeyPress(k, true);
+                      }}
+                      onPointerUp={() => handleVirtualKeyPress(k, false)}
+                      onPointerLeave={() => {
+                        if (isPressed) handleVirtualKeyPress(k, false);
+                      }}
+                      onPointerCancel={() => handleVirtualKeyPress(k, false)}
+                      className={`h-11 rounded-lg border text-center flex flex-col items-center justify-center transition-colors duration-75 select-none cursor-pointer ${
                         k.width || 'w-11'
                       } ${
                         isPressed
-                          ? 'bg-cyan-500 text-slate-950 border-white shadow-[0_0_15px_#06b6d4] scale-95'
+                          ? 'bg-cyan-500 text-slate-950 border-white'
                           : hasAction
                           ? 'bg-cyan-950/60 border-cyan-500/50 text-cyan-200 hover:border-cyan-400'
                           : k.isSpecial
-                          ? 'bg-slate-900/90 border-slate-800 text-slate-400'
+                          ? 'bg-slate-900/90 border-slate-800 text-slate-400 hover:border-slate-700'
                           : 'bg-[#080e1e] border-slate-800/80 text-slate-300 hover:border-slate-700'
                       }`}
                     >
                       <span className="text-[10px] font-mono font-bold leading-none">{k.label}</span>
-                      {k.rlAction && (
-                        <span className={`text-[8px] font-mono font-semibold truncate max-w-full px-0.5 leading-tight ${
-                          isPressed ? 'text-slate-950 font-black' : 'text-cyan-400'
-                        }`}>
-                          {k.rlAction}
+                      {liveBindingLabel && (
+                        <span
+                          className={`text-[8px] font-mono font-semibold truncate max-w-full px-0.5 leading-tight ${
+                            isPressed ? 'text-slate-950 font-black' : 'text-cyan-400'
+                          }`}
+                        >
+                          {liveBindingLabel}
                         </span>
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -542,20 +648,24 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 pt-1 font-mono tabular-nums">
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded bg-cyan-950 border border-cyan-500/50"></span>
-              <span>{isAr ? 'مفاتيح محددة لروكيت ليج (W/A/S/D/Q/E/Shift/Space)' : 'Rocket League Layer 0 Bindings'}</span>
+              <span>
+                {isAr
+                  ? `أزرار Classic Pro النشطة (${dynamicKeyActionMap.size} مفتاح)`
+                  : `Classic Pro Bound Keys (${dynamicKeyActionMap.size} mapped)`}
+              </span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded bg-cyan-500 border border-white"></span>
-              <span>{isAr ? 'مفتاح مضغوط حالياً (Live Actuation)' : 'Live Pressed Key'}</span>
+              <span>{isAr ? 'مفتاح مضغوط حالياً' : 'Live Pressed Key'}</span>
             </span>
           </div>
 
-          <span className="font-mono text-cyan-400">
-            Debounce: &lt; 0.1ms · LIGHTSPEED 1ms Report Rate
+          <span className="text-cyan-400">
+            {telemetry.currentVelocityUu} uu/s · {telemetry.activeKeysCount} active inputs
           </span>
         </div>
       </div>
@@ -668,19 +778,18 @@ export const HardwareHealthDashboard: React.FC<HardwareHealthDashboardProps> = (
             </div>
 
             {/* Current Real-time Latency Readout */}
-            <div className="flex items-center gap-3 bg-[#030818] border border-cyan-800/60 rounded-xl px-3.5 py-2">
+            <div className="flex items-center gap-3 bg-[#030818] border border-slate-800 rounded-xl px-3.5 py-2 tabular-nums">
               <div>
-                <span className="text-[10px] font-mono text-slate-400 block">{isAr ? 'زمن الاستجابة اللحظي' : 'Live Tick Latency'}</span>
+                <span className="text-[10px] font-mono text-slate-400 block">{isAr ? 'زمن الاستجابة المقاس' : 'Measured Tick Latency'}</span>
                 <div className="flex items-baseline gap-1.5">
-                  <span className={`text-lg font-black font-mono ${
-                    liveLatencyMs > spikeThresholdMs ? 'text-rose-400 animate-pulse' : 'text-emerald-400'
+                  <span className={`text-lg font-bold font-mono ${
+                    liveLatencyMs > spikeThresholdMs ? 'text-rose-400' : 'text-emerald-400'
                   }`}>
                     {liveLatencyMs.toFixed(3)}
                   </span>
                   <span className="text-[10px] font-mono text-slate-400">ms ({Math.round(liveLatencyMs * 1000)} µs)</span>
                 </div>
               </div>
-              <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></div>
             </div>
           </div>
 

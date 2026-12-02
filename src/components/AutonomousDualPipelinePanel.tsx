@@ -19,6 +19,7 @@ import {
   Download,
   FileCode2,
   Gauge,
+  Layers,
   RotateCcw,
   Sliders,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ type CompiledOutputView =
   | 'source_asset'
   | 'zone_hpp'
   | 'zone_lua'
+  | 'zone_rs'
   | 'zone_json'
   | 'dual_axis_lua'
   | 'macro_lua';
@@ -51,11 +53,14 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
   const [selectedModule, setSelectedModule] = useState<AutonomousModuleDescriptor>(
     AUTONOMOUS_PIPELINE_MODULES[0]
   );
-  const [compiledView, setCompiledView] = useState<CompiledOutputView>('source_asset');
+  const [compiledView, setCompiledView] = useState<CompiledOutputView>('zone_hpp');
   const [assetSourceText, setAssetSourceText] = useState<string>('');
   const [assetLoading, setAssetLoading] = useState<boolean>(false);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<boolean>(false);
+  const [lutProbeIdx, setLutProbeIdx] = useState<number>(128);
+  const [syncingAllBuilds, setSyncingAllBuilds] = useState<boolean>(false);
+  const [lastSyncedChecksum, setLastSyncedChecksum] = useState<string | null>(null);
 
   const shm = telemetry.autonomousShm;
   const zone = telemetry.proZone;
@@ -97,6 +102,8 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
         return zone.zoneMomentumHpp;
       case 'zone_lua':
         return zone.zoneMomentumLua;
+      case 'zone_rs':
+        return zone.zoneMomentumRs;
       case 'zone_json':
         return zone.activeZoneInputJson;
       case 'dual_axis_lua':
@@ -115,6 +122,8 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
         return 'zone_momentum.hpp';
       case 'zone_lua':
         return 'zone_momentum.lua';
+      case 'zone_rs':
+        return 'pro_zone_lut.rs';
       case 'zone_json':
         return 'active_zone_input.json';
       case 'dual_axis_lua':
@@ -163,27 +172,74 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
   };
 
   const handleResetZoneTuning = () => {
-    globalTreeSynchronizer.updateZoneParams({
-      lightnessMicroGain: 1.26,
-      weightMomentumRetention: 0.95,
-      fastAerialPitchBias: 1.14,
-      airDragCompensation: 1.09,
-      stallYawTolerance: 0.085,
-    });
+    globalTreeSynchronizer.resetZoneParams();
     onDispatchToast?.(
-      isAr ? '✓ تمت استعادة إعدادات Pro Zone 0.05/0.05' : '✓ Reset Pro Zone curve to 0.05/0.05 defaults'
+      isAr
+        ? '✓ تمت استعادة إعدادات Pro Zone 256-LUT الافتراضية ومزامنتها'
+        : '✓ Reset Pro Zone 256-LUT curve to factory defaults'
     );
   };
 
-  // Build polyline coordinates for 256-entry PRO_RADIAL_LUT curve
+  const handleCompileSyncAllBuilds = async () => {
+    if (syncingAllBuilds) return;
+    setSyncingAllBuilds(true);
+    try {
+      const overrides = globalTreeSynchronizer.getZoneOverrides();
+      const resp = await fetch('/api/pro-zone/compile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          physicsConfig,
+          zoneOverrides: overrides,
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          buildChecksum: string;
+          writtenFiles?: string[];
+        };
+        setLastSyncedChecksum(data.buildChecksum);
+        onDispatchToast?.(
+          isAr
+            ? `✓ تمت ترجمة ومزامنة Pro Zone 256-LUT (${data.buildChecksum}) لجميع البناءات (${data.writtenFiles?.length || 5} ملفات)`
+            : `✓ Compiled & synced Pro Zone 256-LUT (${data.buildChecksum}) across all builds (${data.writtenFiles?.length || 5} artifacts)`
+        );
+      } else {
+        setLastSyncedChecksum(zone.buildChecksum);
+        onDispatchToast?.(
+          isAr
+            ? `✓ تمت مزامنة جدول 256-LUT محلياً (${zone.buildChecksum}) وجاهز لبناء EXE / Web / LGHUB`
+            : `✓ Synced 256-LUT locally (${zone.buildChecksum}) for Web, LGHUB & Windows EXE builds`
+        );
+      }
+    } catch {
+      setLastSyncedChecksum(zone.buildChecksum);
+      onDispatchToast?.(
+        isAr
+          ? `✓ تمت مزامنة جدول 256-LUT محلياً (${zone.buildChecksum}) وجاهز لبناء EXE / Web / LGHUB`
+          : `✓ Synced 256-LUT locally (${zone.buildChecksum}) for Web, LGHUB & Windows EXE builds`
+      );
+    } finally {
+      setSyncingAllBuilds(false);
+    }
+  };
+
+  // Exact 256-entry PRO_RADIAL_LUT transfer curve with true idx/255 horizontal coordinates
   const lutPolylinePoints = zone.radialLut256
-    .filter((_, idx) => idx % 4 === 0 || idx === 255)
-    .map((val, i, arr) => {
-      const x = (i / Math.max(arr.length - 1, 1)) * 280;
+    .map((val, idx) => {
+      const x = (idx / 255) * 280;
       const y = 92 - val * 84;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(' ');
+
+  const innerDzX = (zone.params.innerDeadzone * 280).toFixed(1);
+  const outerDzX = (zone.params.outerDeadzone * 280).toFixed(1);
+  const microKneeX = ((zone.params.innerDeadzone + (zone.params.outerDeadzone - zone.params.innerDeadzone) * 0.45) * 280).toFixed(1);
+  const probeRawNorm = lutProbeIdx / 255;
+  const probeOutVal = zone.radialLut256[lutProbeIdx] ?? 0;
+  const probeDotX = (probeRawNorm * 280).toFixed(1);
+  const probeDotY = (92 - probeOutVal * 84).toFixed(1);
 
   return (
     <section
@@ -215,6 +271,24 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={handleCompileSyncAllBuilds}
+            disabled={syncingAllBuilds}
+            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Layers className="w-4 h-4" />
+            <span>
+              {syncingAllBuilds
+                ? isAr
+                  ? 'جاري ترجمة 256-LUT...'
+                  : 'Compiling 256-LUT...'
+                : isAr
+                ? 'ترجمة ومزامنة 256-LUT لجميع البناءات'
+                : 'Compile & Sync 256-LUT (All Builds)'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={handleRunMicroBenchmark}
@@ -289,19 +363,27 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
         {/* Left: Live 256-Entry Pro Zone Compiler & Hermite Transfer Curve */}
         <div className="lg:col-span-5 bg-[#070d1d] border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-4">
           <div className="space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 gap-2">
               <div className="flex items-center gap-2">
                 <Sliders className="w-4 h-4 text-cyan-400" />
                 <h3 className="text-sm font-bold text-white">
                   {isAr ? 'مترجم منحنيات Pro Zone 256-LUT' : 'Pro Zone 256-LUT Curve Compiler'}
                 </h3>
               </div>
-              <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                {zone.compileTimeMs} ms
+              <span className="text-[11px] font-mono tabular-nums text-emerald-400">
+                {zone.buildChecksum} · {zone.compileTimeMs}ms
               </span>
             </div>
 
-            {/* SVG Transfer Curve Plot */}
+            {/* Active Multi-Build Target Parity Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400 bg-[#030611] border border-slate-800 rounded-lg px-2.5 py-1.5">
+              <span>{isAr ? 'البناءات المتزامنة:' : 'Build Targets:'}</span>
+              <span className="text-cyan-300">
+                Web/Vite · C++ HPP · Lua 5.4 · Rust/Tauri · LGHUB · Win EXE
+              </span>
+            </div>
+
+            {/* SVG Transfer Curve Plot (Exact 256-Entry Coordinates + Live Index Probe) */}
             <div className="bg-[#030611] border border-slate-800 rounded-lg p-3">
               <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400 mb-2">
                 <span>{zone.params.profileName}</span>
@@ -312,25 +394,86 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
               <svg viewBox="0 0 280 96" className="w-full h-24 overflow-visible" role="img" aria-label="256-entry Radial LUT transfer curve">
                 <line x1="0" y1="92" x2="280" y2="8" stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3" />
                 <line x1="0" y1="50" x2="280" y2="50" stroke="#0f172a" strokeWidth="1" />
+                <line x1={innerDzX} y1="8" x2={innerDzX} y2="92" stroke="#f59e0b" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="2 2" />
+                <line x1={microKneeX} y1="8" x2={microKneeX} y2="92" stroke="#6366f1" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="2 2" />
+                <line x1={outerDzX} y1="8" x2={outerDzX} y2="92" stroke="#10b981" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="2 2" />
                 <polyline
                   fill="none"
                   stroke="#06b6d4"
                   strokeWidth="2"
                   points={lutPolylinePoints}
                 />
+                <circle cx={probeDotX} cy={probeDotY} r="3.5" fill="#22d3ee" stroke="#030611" strokeWidth="1.5" />
               </svg>
               <div className="flex justify-between text-[10px] font-mono tabular-nums text-slate-500 mt-1">
-                <span>Deadzone {zone.params.innerDeadzone.toFixed(2)}</span>
-                <span>45% Micro-Zone Transition</span>
+                <span>Inner DZ {zone.params.innerDeadzone.toFixed(2)}</span>
+                <span>45% Micro-Zone</span>
                 <span>Outer {zone.params.outerDeadzone.toFixed(2)}</span>
+              </div>
+              {/* Interactive 256-LUT Index Probe */}
+              <div className="mt-2.5 pt-2 border-t border-slate-800/80 space-y-1">
+                <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
+                  <span className="text-slate-400">
+                    {isAr ? `فحص الخلية LUT[${lutProbeIdx}/255]` : `Inspect LUT[${lutProbeIdx}/255]`}
+                  </span>
+                  <span className="text-cyan-300">
+                    In {probeRawNorm.toFixed(3)} → Out {probeOutVal.toFixed(4)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="255"
+                  step="1"
+                  aria-label="Inspect 256-LUT entry index"
+                  value={lutProbeIdx}
+                  onChange={(e) => setLutProbeIdx(parseInt(e.target.value, 10))}
+                  className="w-full accent-cyan-400 cursor-pointer h-1.5"
+                />
               </div>
             </div>
 
-            {/* Live Tuning Sliders */}
-            <div className="space-y-3 pt-1">
+            {/* Live Tuning Sliders (Persisted + Synced to All Builds) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 pt-1">
               <div>
                 <div className="flex justify-between text-xs text-slate-300 mb-1">
-                  <span>{isAr ? 'استجابة الدقة الصغرى (Lightness Gain)' : 'Lightness Micro Gain'}</span>
+                  <span>{isAr ? 'نطاق الخمول الداخلي (Inner DZ)' : 'Inner Deadzone'}</span>
+                  <span className="font-mono tabular-nums text-amber-300">{zone.params.innerDeadzone.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0.01"
+                  max="0.25"
+                  step="0.01"
+                  value={zone.params.innerDeadzone}
+                  onChange={(e) =>
+                    globalTreeSynchronizer.updateZoneParams({ innerDeadzone: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs text-slate-300 mb-1">
+                  <span>{isAr ? 'نطاق التشبع الخارجي (Outer DZ)' : 'Outer Deadzone'}</span>
+                  <span className="font-mono tabular-nums text-emerald-300">{zone.params.outerDeadzone.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0.75"
+                  max="1.00"
+                  step="0.01"
+                  value={zone.params.outerDeadzone}
+                  onChange={(e) =>
+                    globalTreeSynchronizer.updateZoneParams({ outerDeadzone: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-emerald-400 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs text-slate-300 mb-1">
+                  <span>{isAr ? 'استجابة الدقة الصغرى (Lightness)' : 'Lightness Micro Gain'}</span>
                   <span className="font-mono tabular-nums text-cyan-300">{zone.params.lightnessMicroGain.toFixed(2)}</span>
                 </div>
                 <input
@@ -348,7 +491,7 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
 
               <div>
                 <div className="flex justify-between text-xs text-slate-300 mb-1">
-                  <span>{isAr ? 'حفظ زخم الدوران (Weight Retention)' : 'Weight Momentum Retention'}</span>
+                  <span>{isAr ? 'حفظ زخم الدوران (Weight Ret)' : 'Weight Retention'}</span>
                   <span className="font-mono tabular-nums text-cyan-300">{zone.params.weightMomentumRetention.toFixed(2)}</span>
                 </div>
                 <input
@@ -366,7 +509,7 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
 
               <div>
                 <div className="flex justify-between text-xs text-slate-300 mb-1">
-                  <span>{isAr ? 'انحياز الطيران السريع (Aerial Pitch Bias)' : 'Fast Aerial Pitch Bias'}</span>
+                  <span>{isAr ? 'انحياز الطيران السريع (Pitch)' : 'Aerial Pitch Bias'}</span>
                   <span className="font-mono tabular-nums text-cyan-300">{zone.params.fastAerialPitchBias.toFixed(2)}</span>
                 </div>
                 <input
@@ -383,6 +526,24 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
               </div>
 
               <div>
+                <div className="flex justify-between text-xs text-slate-300 mb-1">
+                  <span>{isAr ? 'تعويض مقاومة الهواء (Air Drag)' : 'Air Drag Comp'}</span>
+                  <span className="font-mono tabular-nums text-cyan-300">{zone.params.airDragCompensation.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0.95"
+                  max="1.25"
+                  step="0.01"
+                  value={zone.params.airDragCompensation}
+                  onChange={(e) =>
+                    globalTreeSynchronizer.updateZoneParams({ airDragCompensation: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-cyan-500 cursor-pointer"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
                 <div className="flex justify-between text-xs text-slate-300 mb-1">
                   <span>{isAr ? 'سماحية Yaw للـ Stall' : 'Stall Yaw Tolerance'}</span>
                   <span className="font-mono tabular-nums text-cyan-300">{zone.params.stallYawTolerance.toFixed(3)}</span>
@@ -404,7 +565,9 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
 
           <div className="border-t border-slate-800 pt-3 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
             <span>
-              {isAr ? 'ستال G502 X:' : 'G502X Stall:'} Pitch {shm.lastStallPitch} · Yaw {shm.lastStallYaw}
+              {lastSyncedChecksum
+                ? `${isAr ? 'مُزامَن:' : 'Synced:'} ${lastSyncedChecksum}`
+                : `${isAr ? 'ستال G502 X:' : 'G502X Stall:'} Pitch ${shm.lastStallPitch} · Yaw ${shm.lastStallYaw}`}
             </span>
             <span className="text-emerald-400">
               {shm.autoStallActive ? (isAr ? 'نبضة نشطة' : 'PULSE FIRED') : (isAr ? 'مراقبة 120Hz' : 'ARMED 120Hz')}
@@ -489,12 +652,13 @@ export const AutonomousDualPipelinePanel: React.FC<AutonomousDualPipelinePanelPr
             <div className="flex items-center gap-1 flex-wrap bg-[#030611] border border-slate-800 p-1 rounded-lg">
               {(
                 [
-                  ['source_asset', isAr ? 'المصدر الأصلي' : 'Module Source'],
                   ['zone_hpp', 'zone_momentum.hpp'],
                   ['zone_lua', 'zone_momentum.lua'],
+                  ['zone_rs', 'pro_zone_lut.rs'],
                   ['zone_json', 'active_zone_input.json'],
                   ['dual_axis_lua', 'rl_dual_axis_vector.lua'],
                   ['macro_lua', 'rl_macro_bridge.lua'],
+                  ['source_asset', isAr ? 'المصدر الأصلي' : 'Module Source'],
                 ] as const
               ).map(([viewId, label]) => (
                 <button

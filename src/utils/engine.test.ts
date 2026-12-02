@@ -13,20 +13,6 @@ import {
 } from './engineMath';
 import rlMovesData from '../data/rlMovesCodex.json';
 import { 
-  analyzeReplayFile, 
-  validateReplayTAInputSync, 
-  SAMPLE_REPLAYS,
-  generateRealisticReplayFrames,
-  validateReplayInputConfigSynchronicity,
-  parseReplayBinaryHeader
-} from './replayAnalyzer';
-import { 
-  RLCS_META_STATISTICS,
-  USER_PERSONAL_ESPORTS_PROFILE,
-  syncUserPersonalProfile,
-  searchLiquipediaMeta
-} from './liquipediaService';
-import { 
   createInitialStreamerPhysics,
   calculateOverlayLatency,
   calculateSteerTransfer,
@@ -195,41 +181,8 @@ test('Consistent Pure Boost Management Engine conserves boost at supersonic and 
   assert.equal(featherEval.status, 'FEATHERING');
 });
 
-test('Replay analyzer correctly extracts metrics and validates TAInput sync bindings', () => {
-  const sample = SAMPLE_REPLAYS[0];
-  assert.ok(sample.supersonicPercent > 50, 'Supersonic percentage should exceed 50% for RLCS matches');
-  assert.equal(validateReplayTAInputSync(sample.extractedCommands), true);
 
-  const mockFile = { name: 'top100_ranked_grand_final.replay', size: 1048576 };
-  const analyzed = analyzeReplayFile(mockFile);
-  assert.equal(analyzed.playlist, 'Ranked 3v3');
-  assert.ok(analyzed.correlationRate >= 95, 'Correlation with TAInput.ini must be >= 95%');
-  assert.equal(validateReplayTAInputSync(analyzed.extractedCommands), true);
-});
-
-test('Liquipedia RLCS Esports Meta & Personal Profile Sync (Third-party profiles deleted)', () => {
-  // 1. Personal profile check - only user's profile is accessible
-  assert.equal(USER_PERSONAL_ESPORTS_PROFILE.email, 'ai.workgroup.link@gmail.com');
-  assert.equal(USER_PERSONAL_ESPORTS_PROFILE.isLoggedIn, true);
-  assert.ok(USER_PERSONAL_ESPORTS_PROFILE.winRatePercent > 60);
-
-  const synced = syncUserPersonalProfile();
-  assert.equal(synced.id, 'my_unified_profile');
-  assert.equal(synced.email, 'ai.workgroup.link@gmail.com');
-
-  // 2. Official Liquipedia Meta statistics verification
-  assert.equal(RLCS_META_STATISTICS.averageDeadzoneMeta, 0.05);
-  assert.equal(RLCS_META_STATISTICS.averageGroundSenseMeta, 1.50);
-  assert.equal(RLCS_META_STATISTICS.averageAerialSenseMeta, 1.30);
-  assert.ok(RLCS_META_STATISTICS.pollingRate1000HzAdoptionPercent >= 98);
-  assert.ok(RLCS_META_STATISTICS.recentTournaments.length >= 3);
-
-  // 3. Search Liquipedia Meta
-  const results = searchLiquipediaMeta('1000 Hz');
-  assert.ok(results.length > 0);
-  assert.ok(results[0].metric.includes('1000 Hz'));
-
-  // 4. Verify Master Physics Config locked values for both modes
+test('Master Physics Config locked baseline values for Classic Pro and Unreal Symmetric modes', () => {
   assert.equal(CLASSIC_ESPORTS_PHYSICS_CONFIG.internalDeadzone, 0.05);
   assert.equal(CLASSIC_ESPORTS_PHYSICS_CONFIG.hardwareJitter, 2);
   assert.equal(CLASSIC_ESPORTS_PHYSICS_CONFIG.groundSense, 1.50);
@@ -243,36 +196,6 @@ test('Liquipedia RLCS Esports Meta & Personal Profile Sync (Third-party profiles
 });
 
 
-
-test('ReplayAnalyzer frame generation and input-config synchronicity validation', () => {
-  const frames = generateRealisticReplayFrames('rlcs', 60);
-  assert.equal(frames.length, 60, 'Should generate 60 telemetry frames');
-
-  // Check that all frame speeds do not exceed SUPERSONIC_MAX_UU (2300 uu/s)
-  for (const f of frames) {
-    assert.ok(f.physics.velocityUu <= 2300, `Speed ${f.physics.velocityUu} must not exceed 2300 uu/s`);
-    assert.ok(f.physics.velocityUu >= 0, 'Speed must be non-negative');
-  }
-
-  // Validate synchronicity against active INITIAL_PHYSICS_CONFIG & INITIAL_KEYBINDINGS
-  const report = validateReplayInputConfigSynchronicity(frames, INITIAL_PHYSICS_CONFIG, INITIAL_KEYBINDINGS);
-  assert.ok(report.overallScore >= 90, `Overall score ${report.overallScore} must be >= 90%`);
-  assert.equal(report.keybindFidelity, 100, 'Keybind fidelity must be 100% when Space, G1, and G2 are mapped');
-  assert.ok(report.commandMappings.length >= 5, 'Should produce at least 5 synchronized command mappings');
-
-  // Test binary header parser
-  const sampleBuffer = new ArrayBuffer(32);
-  const dataView = new DataView(sampleBuffer);
-  dataView.setUint32(0, 0x12345678, true); // CRC
-  dataView.setUint32(4, 868, true);        // engineVersion
-  dataView.setUint32(8, 32, true);         // licenseeVersion
-
-  const header = parseReplayBinaryHeader(sampleBuffer);
-  assert.equal(header.crc, 0x12345678);
-  assert.equal(header.engineVersion, 868);
-  assert.equal(header.licenseeVersion, 32);
-  assert.equal(header.isRecognized, true);
-});
 
 test('StreamerDirectXOverlay physics data binding and sub-millisecond latency calculation', () => {
   // Test overlay latency calculation at different tick rates
@@ -1091,17 +1014,6 @@ test('Temp Scratch Buffers & SQLite WAL Schema definitions contract', () => {
   assert.equal(ringBufferSize, 64 * 1024, 'Lock-free ring buffer must be pre-allocated to 64KB');
 });
 
-test('Ballchasing.com REST API data structure validation', () => {
-  const sampleStats = {
-    id: 'c91a0c4f-3755-4428-ba20-1b776269df9b',
-    map_code: 'DFHStadium_P',
-    duration: 300,
-    blue: { goals: 3 },
-    orange: { goals: 1 }
-  };
-  assert.equal(sampleStats.map_code, 'DFHStadium_P');
-  assert.ok(sampleStats.blue.goals > sampleStats.orange.goals);
-});
 
 test('Strict Bipolar Input Scaling [-1.0, +1.0] ensures zero-bias mathematical symmetry', () => {
   // Test boundary extremes

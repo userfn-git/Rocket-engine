@@ -152,26 +152,26 @@ pub struct LiquipediaRatingResponse {
 }
 
 // -----------------------------------------------------------------------------
-// Native Directory Helpers (%APPDATA%\FNProMasterEngine & %TEMP%\FNProMasterEngine)
+// Native Directory Helpers (%APPDATA%\Rocket-engine & %TEMP%\Rocket-engine)
 // -----------------------------------------------------------------------------
 pub fn get_fnpro_appdata_dir() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
-        let p = Path::new(&appdata).join("FNProMasterEngine");
+        let p = Path::new(&appdata).join("Rocket-engine");
         let _ = fs::create_dir_all(&p);
         return p;
     }
-    let fallback = std::env::temp_dir().join("FNProMasterEngine_AppData");
+    let fallback = std::env::temp_dir().join("Rocket-engine_AppData");
     let _ = fs::create_dir_all(&fallback);
     fallback
 }
 
 pub fn get_fnpro_temp_dir() -> PathBuf {
     if let Ok(tmp) = std::env::var("TEMP") {
-        let p = Path::new(&tmp).join("FNProMasterEngine");
+        let p = Path::new(&tmp).join("Rocket-engine");
         let _ = fs::create_dir_all(&p);
         return p;
     }
-    let fallback = std::env::temp_dir().join("FNProMasterEngine");
+    let fallback = std::env::temp_dir().join("Rocket-engine");
     let _ = fs::create_dir_all(&fallback);
     fallback
 }
@@ -181,7 +181,7 @@ pub fn get_vault_path() -> PathBuf {
 }
 
 pub fn get_telemetry_db_path() -> PathBuf {
-    get_fnpro_appdata_dir().join("fnpro_telemetry.db")
+    get_fnpro_appdata_dir().join("rocket_engine_telemetry.db")
 }
 
 pub fn get_rocket_league_demo_dir() -> PathBuf {
@@ -220,8 +220,12 @@ pub fn chrono_now_iso() -> String {
 }
 
 // -----------------------------------------------------------------------------
-// Tauri Consolidated Commands Module (src-tauri/src/commands/mod.rs)
+// Compiled Pro Zone 256-LUT (synced by src-tauri/build.rs) & Consolidated Commands
 // -----------------------------------------------------------------------------
+pub mod pro_zone_lut {
+    include!(concat!(env!("OUT_DIR"), "/pro_zone_lut.rs"));
+}
+
 pub mod commands;
 
 // -----------------------------------------------------------------------------
@@ -262,7 +266,9 @@ pub fn run() {
             commands::fetch_liquipedia_meta,
             commands::start_epic_oauth_login,
             commands::exchange_epic_pkce_code,
-            commands::generate_ghub_bipolar_lua_template
+            commands::generate_ghub_bipolar_lua_template,
+            commands::run_build_windows_exe,
+            commands::get_pro_zone_lut_info
         ])
         .setup(|app| {
             let toggle_item = MenuItem::with_id(
@@ -305,7 +311,7 @@ pub fn run() {
             )?;
 
             let tray_builder = TrayIconBuilder::new()
-                .tooltip("FNPro Master Engine (1000Hz DirectInput)")
+                .tooltip("Rocket-engine (1000Hz DirectInput)")
                 .menu(&tray_menu)
                 .on_menu_event(|app, event| {
                     match event.id.as_ref() {
@@ -365,5 +371,5 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running FNPro Master Engine Tauri desktop application");
+        .expect("error while running Rocket-engine Tauri desktop application");
 }

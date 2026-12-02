@@ -1,4 +1,11 @@
-import { GameProfile, KeyBinding, MacroTimingConfig, PhysicsConfig } from '../types/engine';
+import {
+  GameProfile,
+  KeyBinding,
+  MacroTemplate,
+  MacroTimingConfig,
+  MicrosoftGameInputProfileBlock,
+  PhysicsConfig,
+} from '../types/engine';
 import {
   INITIAL_GAME_PROFILES,
   INITIAL_KEYBINDINGS,
@@ -10,12 +17,15 @@ import { generateLuaScript } from '../utils/luaGenerator';
 import { generatePythonQtScript } from '../utils/pythonQtGenerator';
 import { generateStandalonePackagingBundle } from './tauriLocalBridge';
 import { getMandatoryGHubScriptDir } from '../utils/ghubDirectoryConfig';
-import { saveNativeConfig } from './gemini';
+import { saveNativeConfig } from './tauriRuntime';
 import {
+  ProZoneParams,
   compileDynamicZoneBundle,
   generateLiveSyncedDualAxisLua,
   generateLiveSyncedMacroBridgeLua,
+  loadProZoneOverrides,
 } from './autonomousPipelineEngine';
+import { mergeWithBuiltInMacroTemplates } from './macroTemplates';
 
 export const UNIFIED_MASTER_PROFILE_STORAGE_KEY = 'fnpro_unified_master_profile_v4';
 export const UNIFIED_ARM_SCHEMA_VERSION = '4.2.0-unified-arm';
@@ -28,6 +38,8 @@ export interface UnifiedCompiledArtifacts {
   buildWindowsExePs1: string;
   zoneMomentumHpp: string;
   zoneMomentumLua: string;
+  zoneMomentumRs: string;
+  proZoneLutChecksum: string;
   activeZoneInputJson: string;
   dualAxisVectorLua: string;
   macroBridgeLua: string;
@@ -38,8 +50,10 @@ export interface UnifiedMasterProfileArm {
   updatedAt: string;
   activeProfile: GameProfile;
   physicsConfig: PhysicsConfig;
+  proZoneOverrides?: Partial<ProZoneParams>;
   keybindings: KeyBinding[];
   macroTimings: MacroTimingConfig;
+  microsoftGameInput: MicrosoftGameInputProfileBlock;
   hardware: {
     pollingHz: number;
     ghubScriptsDir: string;
@@ -81,22 +95,35 @@ export function syncProfilesWithPhysicsAndBindings(
 
 /**
  * Builds the complete, dynamically compiled Unified Master Profile Arm
- * binding physics, Layer 0 keybindings, macro timings, hardware paths, and all generated files.
+ * binding physics, Layer 0 keybindings, macro timings, Microsoft GameInput templates, hardware paths, and all generated files.
  */
 export function buildUnifiedMasterProfileSnapshot(params: {
   profiles?: GameProfile[];
   activeProfileId?: string;
   physicsConfig?: PhysicsConfig;
+  proZoneOverrides?: Partial<ProZoneParams>;
   keybindings?: KeyBinding[];
   macroTimings?: MacroTimingConfig;
+  macroTemplates?: MacroTemplate[];
+  activeMacroTemplateId?: string | null;
   ghubScriptsDir?: string;
   autoMuteControllers?: boolean;
 }): UnifiedMasterProfileArm {
   const profiles = params.profiles && params.profiles.length > 0 ? params.profiles : INITIAL_GAME_PROFILES;
   const activeProfileId = params.activeProfileId || profiles[0]?.id || 'my_unified_profile';
   const physicsConfig = params.physicsConfig || INITIAL_PHYSICS_CONFIG;
+  const activeZoneOverrides: Partial<ProZoneParams> =
+    params.proZoneOverrides !== undefined ? params.proZoneOverrides : loadProZoneOverrides();
   const keybindings = params.keybindings && params.keybindings.length > 0 ? params.keybindings : INITIAL_KEYBINDINGS;
   const macroTimings = params.macroTimings || INITIAL_MACRO_TIMINGS;
+  const mergedTemplates = mergeWithBuiltInMacroTemplates(params.macroTemplates);
+  const activeTemplateId =
+    params.activeMacroTemplateId &&
+    mergedTemplates.some((t) => t.id === params.activeMacroTemplateId)
+      ? params.activeMacroTemplateId
+      : params.activeMacroTemplateId === null
+      ? null
+      : mergedTemplates[0]?.id || null;
 
   const syncedProfiles = syncProfilesWithPhysicsAndBindings(
     profiles,
@@ -108,11 +135,11 @@ export function buildUnifiedMasterProfileSnapshot(params: {
     syncedProfiles.find((p) => p.id === activeProfileId) || syncedProfiles[0];
 
   const taInputIni = generateTAInputIni(activeProfile, physicsConfig, keybindings);
-  const ghubLuaScript = generateLuaScript(physicsConfig, keybindings, macroTimings);
+  const ghubLuaScript = generateLuaScript(physicsConfig, keybindings, macroTimings, activeZoneOverrides);
   const pythonQtEngine = generatePythonQtScript(physicsConfig, keybindings, macroTimings);
   const powershellInstaller = generatePowerShellInstaller(activeProfile, taInputIni);
   const buildWindowsExePs1 = generateStandalonePackagingBundle().buildPs1;
-  const compiledZone = compileDynamicZoneBundle(physicsConfig);
+  const compiledZone = compileDynamicZoneBundle(physicsConfig, activeZoneOverrides);
   const dualAxisVectorLua = generateLiveSyncedDualAxisLua(physicsConfig);
   const macroBridgeLua = generateLiveSyncedMacroBridgeLua(macroTimings);
 
@@ -132,13 +159,27 @@ export function buildUnifiedMasterProfileSnapshot(params: {
     } catch {}
   }
 
+  const nowIso = new Date().toISOString();
+  const pollingIntervalUs =
+    physicsConfig.pollingRateAdj <= 1 ? 1000 : Math.round(physicsConfig.pollingRateAdj * 1000);
+
   return {
     schemaVersion: UNIFIED_ARM_SCHEMA_VERSION,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
     activeProfile,
     physicsConfig,
+    proZoneOverrides: activeZoneOverrides,
     keybindings,
     macroTimings,
+    microsoftGameInput: {
+      apiVersion: 'IGameInput v2',
+      deviceFamily: 'KBM + XInput / DualSense',
+      kindMask: 'GameInputKindKeyboard | GameInputKindMouse | GameInputKindGamepad',
+      pollingIntervalUs,
+      activeTemplateId,
+      macroTemplates: mergedTemplates,
+      lastSyncedAt: nowIso,
+    },
     hardware: {
       pollingHz: physicsConfig.pollingRateAdj <= 1 ? 1000 : Math.round(1000 / physicsConfig.pollingRateAdj),
       ghubScriptsDir,
@@ -152,6 +193,8 @@ export function buildUnifiedMasterProfileSnapshot(params: {
       buildWindowsExePs1,
       zoneMomentumHpp: compiledZone.zoneMomentumHpp,
       zoneMomentumLua: compiledZone.zoneMomentumLua,
+      zoneMomentumRs: compiledZone.zoneMomentumRs,
+      proZoneLutChecksum: compiledZone.buildChecksum,
       activeZoneInputJson: compiledZone.activeZoneInputJson,
       dualAxisVectorLua,
       macroBridgeLua,
@@ -175,7 +218,20 @@ export function loadUnifiedMasterProfileSnapshot(): Partial<UnifiedMasterProfile
       Array.isArray(parsed.keybindings) &&
       parsed.macroTimings?.fastAerial
     ) {
-      return parsed;
+      return {
+        ...parsed,
+        microsoftGameInput: {
+          apiVersion: 'IGameInput v2',
+          deviceFamily: 'KBM + XInput / DualSense',
+          kindMask: 'GameInputKindKeyboard | GameInputKindMouse | GameInputKindGamepad',
+          pollingIntervalUs: parsed.microsoftGameInput?.pollingIntervalUs ?? 1000,
+          activeTemplateId: parsed.microsoftGameInput?.activeTemplateId ?? null,
+          macroTemplates: mergeWithBuiltInMacroTemplates(
+            parsed.microsoftGameInput?.macroTemplates
+          ),
+          lastSyncedAt: parsed.microsoftGameInput?.lastSyncedAt || parsed.updatedAt || '',
+        },
+      };
     }
   } catch {
     // Ignore malformed storage snapshot
@@ -203,6 +259,7 @@ export function persistUnifiedMasterProfileArm(arm: UnifiedMasterProfileArm): vo
       physicsConfig: arm.physicsConfig,
       keybindings: arm.keybindings,
       macroTimings: arm.macroTimings,
+      microsoftGameInput: arm.microsoftGameInput,
       hardware: arm.hardware,
       updatedAt: arm.updatedAt,
     })
@@ -221,6 +278,7 @@ export function persistUnifiedMasterProfileArm(arm: UnifiedMasterProfileArm): vo
           physicsConfig: arm.physicsConfig,
           keybindings: arm.keybindings,
           macroTimings: arm.macroTimings,
+          microsoftGameInput: arm.microsoftGameInput,
           hardware: arm.hardware,
         }),
       }).catch(() => {});

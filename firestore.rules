@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShortId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEngineSnapshot(data, profileId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'tier', 'deadzoneOverride', 'dodgeDeadzone',
+          'hardwareJitter', 'groundSense', 'aerialSense', 'precisionMode',
+          'curveExponent', 'pollingRateAdj', 'supersonicVelocity', 'ghubScriptsDir',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'tier', 'deadzoneOverride', 'dodgeDeadzone',
+          'hardwareJitter', 'groundSense', 'aerialSense', 'precisionMode',
+          'curveExponent', 'pollingRateAdj', 'supersonicVelocity', 'ghubScriptsDir',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidShortId(data.id)
+        && data.id == profileId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.tier is string
+        && data.tier in ['Competitive 1v1', 'RLCS 3v3', 'Freestyle Mechanics', 'Custom']
+        && (data.deadzoneOverride is int || data.deadzoneOverride is float)
+        && data.deadzoneOverride >= 0.0
+        && data.deadzoneOverride <= 0.5
+        && (data.dodgeDeadzone is int || data.dodgeDeadzone is float)
+        && data.dodgeDeadzone >= 0.0
+        && data.dodgeDeadzone <= 0.9
+        && (data.hardwareJitter is int || data.hardwareJitter is float)
+        && data.hardwareJitter >= 0
+        && data.hardwareJitter <= 127
+        && (data.groundSense is int || data.groundSense is float)
+        && data.groundSense >= 0.1
+        && data.groundSense <= 10.0
+        && (data.aerialSense is int || data.aerialSense is float)
+        && data.aerialSense >= 0.1
+        && data.aerialSense <= 10.0
+        && (data.precisionMode is int || data.precisionMode is float)
+        && data.precisionMode >= 0.1
+        && data.precisionMode <= 5.0
+        && (data.curveExponent is int || data.curveExponent is float)
+        && data.curveExponent >= 0.5
+        && data.curveExponent <= 5.0
+        && (data.pollingRateAdj is int || data.pollingRateAdj is float)
+        && data.pollingRateAdj >= 1
+        && data.pollingRateAdj <= 16
+        && (data.supersonicVelocity is int || data.supersonicVelocity is float)
+        && data.supersonicVelocity >= 2200
+        && data.supersonicVelocity <= 2300
+        && data.ghubScriptsDir is string
+        && data.ghubScriptsDir.size() <= 260
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTagsList(tags) {
+      return tags is list
+        && tags.size() <= 10
+        && (tags.size() == 0 || (tags[0] is string && tags[0].size() >= 1 && tags[0].size() <= 32));
+    }
+
+    function isValidWorkspaceNote(data, noteId, userId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'body', 'pinned', 'tags', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'body', 'pinned', 'tags', 'createdAt', 'updatedAt'])
+        && isValidShortId(data.id)
+        && data.id == noteId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.body is string
+        && data.body.size() <= 4000
+        && data.pinned is bool
+        && isValidTagsList(data.tags)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if false;
+
+      match /engine_profiles/{profileId} {
+        allow get: if isValidId(userId)
+          && isValidShortId(profileId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidShortId(profileId)
+          && isOwner(userId)
+          && isValidEngineSnapshot(incoming(), profileId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidShortId(profileId)
+          && isOwner(userId)
+          && isValidEngineSnapshot(incoming(), profileId, userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'tier', 'deadzoneOverride', 'dodgeDeadzone', 'hardwareJitter',
+            'groundSense', 'aerialSense', 'precisionMode', 'curveExponent',
+            'pollingRateAdj', 'supersonicVelocity', 'ghubScriptsDir', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId)
+          && isValidShortId(profileId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /workspace_notes/{noteId} {
+        allow get: if isValidId(userId)
+          && isValidShortId(noteId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidShortId(noteId)
+          && isOwner(userId)
+          && isValidWorkspaceNote(incoming(), noteId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidShortId(noteId)
+          && isOwner(userId)
+          && isValidWorkspaceNote(incoming(), noteId, userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'pinned', 'tags', 'updatedAt']);
+        allow delete: if isValidId(userId)
+          && isValidShortId(noteId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

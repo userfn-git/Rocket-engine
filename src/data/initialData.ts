@@ -1,4 +1,4 @@
-import { PhysicsConfig, KeyBinding, MacroTimingConfig, GameProfile } from '../types/engine';
+import type { PhysicsConfig, KeyBinding, MacroTimingConfig, GameProfile } from '../types/engine.ts';
 
 /**
  * Mode 1: Classic Esports Pro Standard Configuration (Preferred by user before the last modification)

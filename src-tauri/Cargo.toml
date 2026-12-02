@@ -1,7 +1,7 @@
 [package]
-name = "rl-pro-master-engine"
+name = "Rocket-engine"
 version = "2.0.0"
-description = "Rocket League Professional Master Engine - Standalone Windows 11 Desktop Application"
+description = "Rocket-engine - Standalone Windows 11 Desktop Application"
 authors = ["Senior Systems Engineer"]
 edition = "2021"
 

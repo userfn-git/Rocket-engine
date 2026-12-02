@@ -1,11 +1,16 @@
 import { PhysicsConfig, KeyBinding, MacroTimingConfig } from '../types/engine';
 import { INITIAL_MACRO_TIMINGS } from '../data/initialData';
+import { compileDynamicZoneBundle, ProZoneParams } from '../services/autonomousPipelineEngine';
 
 export function generateLuaScript(
   config: PhysicsConfig,
   keybindings: KeyBinding[],
-  _timings: MacroTimingConfig = INITIAL_MACRO_TIMINGS
+  _timings: MacroTimingConfig = INITIAL_MACRO_TIMINGS,
+  zoneOverrides?: Partial<ProZoneParams>
 ): string {
+  const compiledZone = compileDynamicZoneBundle(config, zoneOverrides);
+  const lutLuaLiteral = compiledZone.radialLut256.map((v) => v.toFixed(6)).join(', ');
+
   const getK = (actionId: string, fallback: string) => {
     const found = keybindings.find(b => b.id === actionId && b.layer === 0);
     return found ? found.key.toLowerCase() : fallback;
@@ -24,6 +29,7 @@ export function generateLuaScript(
   return `-- =======================================================================
 -- ROCKET LEAGUE MASTER-ENGINE v5.3 (1000HZ DIRECTINPUT PHYSICS & KBM/G502 X)
 -- ENVIRONMENT: LOGITECH G-HUB (LUA 5.4) / ROCKET LEAGUE ESPORTS STANDARD
+-- PRO ZONE 256-LUT CHECKSUM: ${compiledZone.buildChecksum}
 -- =======================================================================
 
 -----------------------------------------------------------------------
@@ -37,7 +43,11 @@ local CONFIG = {
     GROUND_SENSE        = ${config.groundSense.toFixed(2)},   -- حساسية الأرض
     AERIAL_SENSE        = ${config.aerialSense.toFixed(2)},   -- حساسية الجو
     SUPERSONIC_VELOCITY = 2200,   -- السرعة الخارقة المعتمدة (2200 - 2300 uu/s)
+    PRO_ZONE_CHECKSUM   = "${compiledZone.buildChecksum}",
 }
+
+-- Compiled Pro Zone 256-Entry Radial Lookup Table (O(1) Direct Indexing)
+local PRO_RADIAL_LUT_256 = { ${lutLuaLiteral} }
 
 -----------------------------------------------------------------------
 -- [2] KEYBINDS MAPPING (مخطط الأزرار - مطابق لإعدادات اللعبة الرسمية)
@@ -96,6 +106,13 @@ function Clamp(val, min_val, max_val)
     end
 end
 
+-- O(1) Pro Zone 256-LUT Direct Curve Sampler
+function SampleProZoneLut256(norm_mag)
+    local clamped = Clamp(math.abs(norm_mag), 0.0, 1.0)
+    local idx = math.floor(clamped * 255.0) + 1
+    return PRO_RADIAL_LUT_256[idx] or 0.0
+end
+
 -- Strictly symmetric bipolar curve [-1.0, +1.0] with True Zero center
 function ApplyBipolarCurve(norm, deadzone, exponent)
     local dz = deadzone or CONFIG.INTERNAL_DEADZONE
@@ -110,12 +127,12 @@ function ApplyBipolarCurve(norm, deadzone, exponent)
     return sign * curved
 end
 
--- Convert raw mouse counts (dx, dy) to [-1.0, 1.0] normalized space
+-- Convert raw mouse counts (dx, dy) to [-1.0, 1.0] normalized space via Pro Zone 256-LUT
 function ProcessRawMouseCounts(dx, dy)
     local norm_x = Clamp(dx / 127.0, -1.0, 1.0)
     local norm_y = Clamp(dy / 127.0, -1.0, 1.0)
-    local out_x = ApplyBipolarCurve(norm_x, CONFIG.INTERNAL_DEADZONE, CONFIG.CURVE_EXPONENT)
-    local out_y = ApplyBipolarCurve(norm_y, CONFIG.INTERNAL_DEADZONE, CONFIG.CURVE_EXPONENT)
+    local out_x = GetSign(norm_x) * SampleProZoneLut256(norm_x)
+    local out_y = GetSign(norm_y) * SampleProZoneLut256(norm_y)
     return out_x, out_y
 end
 

@@ -14,7 +14,7 @@ param(
 )
 
 $script:QuietMode = [bool]$Quiet
-$script:LogFilePath = Join-Path $env:TEMP "FNProMasterEngine\install_dependencies.log"
+$script:LogFilePath = Join-Path $env:TEMP "Rocket-engine\install_dependencies.log"
 
 function Log-Message {
     param(
@@ -104,7 +104,7 @@ function Invoke-FnProSetup {
             "$env:ProgramFiles\nodejs",
             "${env:ProgramFiles(x86)}\nodejs",
             "$env:LOCALAPPDATA\Programs\nodejs",
-            "$env:LOCALAPPDATA\FNProNode",
+            "$env:LOCALAPPDATA\Rocket-engine",
             "$env:APPDATA\npm",
             "$env:USERPROFILE\scoop\apps\nodejs-lts\current",
             "$env:USERPROFILE\scoop\apps\nodejs\current",
@@ -259,7 +259,7 @@ function Invoke-FnProSetup {
 
         $cwd = (Get-Location).Path
         if ($cwd -match "\\Windows\\System32") {
-            $fallback = Join-Path $env:USERPROFILE "FNProMasterEngine"
+            $fallback = Join-Path $env:USERPROFILE "Rocket-engine"
             New-Item -ItemType Directory -Path $fallback -Force | Out-Null
             return $fallback
         }
@@ -289,15 +289,17 @@ function Invoke-FnProSetup {
         # 1. Detect & Register FNPRO_ENGINE_HOME Environment Variables
         Log-Message "INFO" "[1/6] Registering FNPRO_ENGINE_HOME environment paths..."
 
-        $appDataDir = "$env:APPDATA\FNProMasterEngine"
-        $tempDir    = "$env:TEMP\FNProMasterEngine"
+        $appDataDir = "$env:APPDATA\Rocket-engine"
+        $tempDir    = "$env:TEMP\Rocket-engine"
         $demoDir    = "$env:USERPROFILE\Documents\My Games\Rocket League\TAGame\Demos"
 
         New-Item -ItemType Directory -Path $appDataDir -Force | Out-Null
         New-Item -ItemType Directory -Path "$tempDir\buffers" -Force | Out-Null
         New-Item -ItemType Directory -Path "$tempDir\scratch" -Force | Out-Null
 
+        $env:ROCKET_ENGINE_HOME = $engineRoot
         $env:FNPRO_ENGINE_HOME = $engineRoot
+        [Environment]::SetEnvironmentVariable("ROCKET_ENGINE_HOME", $engineRoot, "User")
         [Environment]::SetEnvironmentVariable("FNPRO_ENGINE_HOME", $engineRoot, "User")
         [Environment]::SetEnvironmentVariable("FNPRO_APPDATA", $appDataDir, "User")
         [Environment]::SetEnvironmentVariable("FNPRO_TEMP", $tempDir, "User")
@@ -387,21 +389,22 @@ function Invoke-FnProSetup {
 
         $cleanPackageJson = @'
 {
-  "name": "rocket-league-master-engine",
+  "name": "Rocket-engine",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
+    "compile:lut": "tsx scripts/compile_pro_zone_lut.ts",
+    "build": "tsx scripts/compile_pro_zone_lut.ts && vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File ./ClassicPro.ps1"
   },
   "dependencies": {
-    "@google/genai": "^2.32.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/api": "^2.12.4",
     "@types/d3": "^7.4.3",
@@ -419,13 +422,15 @@ function Invoke-FnProSetup {
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@tauri-apps/cli": "^2.12.4",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
+    "eslint": "^10.15.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
@@ -461,15 +466,26 @@ function Invoke-FnProSetup {
         if ($LASTEXITCODE -eq 0) {
             $installSuccess = $true
         } else {
-            Log-Message "WARN" "Initial npm install failed; clearing npm cache and retrying"
+            Log-Message "WARN" "Initial npm install failed; clearing npm cache and stale esbuild/lockfile before retrying"
             & $npmCmdPath cache clean --force | Out-Null
             if (Test-Path -LiteralPath $packageLockPath) {
                 Remove-Item -LiteralPath $packageLockPath -Force -ErrorAction SilentlyContinue
+            }
+            $staleEsbuildDir = Join-Path $engineRoot "node_modules\esbuild"
+            if (Test-Path -LiteralPath $staleEsbuildDir) {
+                Remove-Item -LiteralPath $staleEsbuildDir -Recurse -Force -ErrorAction SilentlyContinue
             }
             $global:LASTEXITCODE = 0
             & $npmCmdPath install --include=dev --no-audit --no-fund --loglevel=error
             if ($LASTEXITCODE -eq 0) {
                 $installSuccess = $true
+            } else {
+                Log-Message "WARN" "Strict peer resolution failed; retrying npm install with --legacy-peer-deps"
+                $global:LASTEXITCODE = 0
+                & $npmCmdPath install --include=dev --legacy-peer-deps --no-audit --no-fund --loglevel=error
+                if ($LASTEXITCODE -eq 0) {
+                    $installSuccess = $true
+                }
             }
         }
 
@@ -550,16 +566,16 @@ function Invoke-FnProSetup {
             }
         }
 
-        $psm1Source = Join-Path $engineRoot "FNProEngine.psm1"
+        $psm1Source = Join-Path $engineRoot "Rocket-engine.psm1"
         if (Test-Path -LiteralPath $psm1Source) {
             $profileDir = Split-Path -Path $PROFILE -Parent
             if ($profileDir -and -not (Test-Path -LiteralPath $profileDir)) {
                 New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
             }
             if ($profileDir) {
-                $moduleDest = Join-Path $profileDir "FNProEngine.psm1"
+                $moduleDest = Join-Path $profileDir "Rocket-engine.psm1"
                 Copy-Item -LiteralPath $psm1Source -Destination $moduleDest -Force
-                Log-Message "INFO" "Registered FNProEngine.psm1 -> $moduleDest"
+                Log-Message "INFO" "Registered Rocket-engine.psm1 -> $moduleDest"
             }
         }
 
@@ -578,7 +594,7 @@ function Invoke-FnProSetup {
             throw "Production build (npm run build) failed."
         }
 
-        Log-Message "INFO" "Setup and build verified in $engineRoot ($nodeVersionRaw). Run 'npm run dev' or '.\build_windows_exe.ps1'."
+        Log-Message "INFO" "Setup and build verified in $engineRoot ($nodeVersionRaw). Run 'npm run dev' or '.\ClassicPro.ps1'."
     } catch {
         Log-Message "ERROR" $_.Exception.Message
         exit 1

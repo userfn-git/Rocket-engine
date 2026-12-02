@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { MacroTimingConfig, Language } from '../types/engine';
+import { ActiveTab, MacroTimingConfig, Language, PhysicsConfig } from '../types/engine';
 import { INITIAL_MACRO_TIMINGS } from '../data/initialData';
 import {
   SequenceCategory,
@@ -12,6 +12,9 @@ import {
   msToPhysicsTicks,
 } from '../utils/macroTimingChart';
 import { recordAuditEntry } from '../utils/engineAuditLog';
+import { globalTreeSynchronizer, TreeEngineTelemetry } from '../services/treeSynchronizerEngine';
+import { QuickActionMacroId } from '../services/quickActionMacros';
+import { ClassicProLineConnector } from './ClassicProLineConnector';
 import {
   BarChart3,
   Play,
@@ -25,14 +28,27 @@ import {
   Plus,
   Maximize2,
   AlignJustify,
+  Zap,
 } from 'lucide-react';
 
 interface MacroTimingVisualizerProps {
   timings?: MacroTimingConfig;
   onChangeTimings?: (newTimings: MacroTimingConfig) => void;
+  physicsConfig?: PhysicsConfig;
   language: Language;
   onDispatchToast?: (msg: string) => void;
+  onNavigateTab?: (tab: ActiveTab) => void;
+  hideLineConnector?: boolean;
 }
+
+const SEQUENCE_TO_QUICK_MACRO: Record<keyof MacroTimingConfig, QuickActionMacroId> = {
+  fastAerial: 'fast_aerial_launch',
+  forwardSpeedflip: 'speedflip_kickoff',
+  leftSpeedflip: 'speedflip_kickoff',
+  rightSpeedflip: 'speedflip_kickoff',
+  mouseSpeedflip: 'speedflip_kickoff',
+  chainDash: 'wavedash_chain',
+};
 
 interface ActiveDragState {
   segmentId: string;
@@ -51,8 +67,11 @@ interface ActiveDragState {
 export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
   timings = INITIAL_MACRO_TIMINGS,
   onChangeTimings,
+  physicsConfig,
   language,
   onDispatchToast,
+  onNavigateTab,
+  hideLineConnector = false,
 }) => {
   const isAr = language === 'ar';
 
@@ -62,6 +81,9 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playheadMs, setPlayheadMs] = useState<number>(0);
+  const [telemetry, setTelemetry] = useState<TreeEngineTelemetry>(() =>
+    globalTreeSynchronizer.getSnapshot()
+  );
 
   // Local fallback state if parent didn't pass onChangeTimings
   const [localTimings, setLocalTimings] = useState<MacroTimingConfig>(timings);
@@ -69,7 +91,16 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
     setLocalTimings(timings);
   }, [timings]);
 
+  useEffect(() => {
+    const unsub = globalTreeSynchronizer.subscribe(setTelemetry);
+    return unsub;
+  }, []);
+
   const activeTimings = onChangeTimings ? timings : localTimings;
+  const activeTimingsRef = useRef<MacroTimingConfig>(activeTimings);
+  activeTimingsRef.current = activeTimings;
+  const dragStateRef = useRef<ActiveDragState | null>(dragState);
+  dragStateRef.current = dragState;
 
   const commitTimings = useCallback(
     (next: MacroTimingConfig) => {
@@ -139,27 +170,32 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
     };
   }, [allTracks, tracks, selectedSegmentId]);
 
-  // Handle pointer drag move / up across window so dragging never drops if cursor leaves bar
+  // Stable single-subscription pointer drag handler using refs (zero listener churn during drag)
+  const isDragging = dragState !== null;
   useEffect(() => {
-    if (!dragState) return;
+    if (!isDragging) return;
 
     const handlePointerMove = (e: PointerEvent) => {
-      const deltaPx = e.clientX - dragState.startX;
+      const currentDrag = dragStateRef.current;
+      if (!currentDrag) return;
+      const deltaPx = e.clientX - currentDrag.startX;
       const nextMs = calculateDraggedDuration(
-        dragState.initialDurationMs,
+        currentDrag.initialDurationMs,
         deltaPx,
-        dragState.trackWidthPx,
-        dragState.scaleMaxMs,
-        dragState.minMs,
-        dragState.maxMs
+        currentDrag.trackWidthPx,
+        currentDrag.scaleMaxMs,
+        currentDrag.minMs,
+        currentDrag.maxMs
       );
 
-      if (nextMs !== dragState.currentDurationMs) {
-        setDragState((prev) => (prev ? { ...prev, currentDurationMs: nextMs } : null));
+      if (nextMs !== currentDrag.currentDurationMs) {
+        const nextDrag = { ...currentDrag, currentDurationMs: nextMs };
+        dragStateRef.current = nextDrag;
+        setDragState(nextDrag);
         const updated = updateMacroTimingValue(
-          activeTimings,
-          dragState.sequenceKey,
-          dragState.paramKey,
+          activeTimingsRef.current,
+          currentDrag.sequenceKey,
+          currentDrag.paramKey,
           nextMs
         );
         commitTimings(updated);
@@ -167,19 +203,21 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
     };
 
     const handlePointerUp = () => {
-      if (dragState.currentDurationMs !== dragState.initialDurationMs) {
+      const finishedDrag = dragStateRef.current;
+      if (finishedDrag && finishedDrag.currentDurationMs !== finishedDrag.initialDurationMs) {
         recordAuditEntry({
           section: 'macros',
           sectionNameAr: 'مخطط توقيتات الماكرو المرئي',
           sectionNameEn: 'Macro Timing Visualizer',
-          paramKey: dragState.segmentId,
-          paramLabelAr: `تعديل زمن ${dragState.label}`,
-          paramLabelEn: `Drag adjust ${dragState.label}`,
-          oldValue: `${dragState.initialDurationMs} ms`,
-          newValue: `${dragState.currentDurationMs} ms`,
+          paramKey: finishedDrag.segmentId,
+          paramLabelAr: `تعديل زمن ${finishedDrag.label}`,
+          paramLabelEn: `Drag adjust ${finishedDrag.label}`,
+          oldValue: `${finishedDrag.initialDurationMs} ms`,
+          newValue: `${finishedDrag.currentDurationMs} ms`,
           changeType: 'macro_inject',
         });
       }
+      dragStateRef.current = null;
       setDragState(null);
     };
 
@@ -192,7 +230,7 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
     };
-  }, [dragState, activeTimings, commitTimings]);
+  }, [isDragging, commitTimings]);
 
   // Real-time Playhead Animation across the timeline
   useEffect(() => {
@@ -331,8 +369,30 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
     return isAr ? 'نافذة تحرير' : 'Transition Window';
   };
 
+  const handleLiveTestTrack = (track: MacroTimingSequenceTrack) => {
+    const macroId = SEQUENCE_TO_QUICK_MACRO[track.sequenceKey] || 'speedflip_kickoff';
+    globalTreeSynchronizer.triggerQuickMacro(macroId);
+    setPlayheadMs(0);
+    setIsPlaying(true);
+    onDispatchToast?.(
+      isAr
+        ? `⚡ تم تشغيل اختبار حي لتسلسل "${track.titleAr}" داخل Classic Pro Engine`
+        : `⚡ Live-triggered "${track.titleEn}" through Classic Pro Engine`
+    );
+  };
+
   return (
     <div className="space-y-6 select-none">
+      {/* Direct Line Convergence to Classic Pro Engine */}
+      {!hideLineConnector && (
+        <ClassicProLineConnector
+          currentLine="macro_visualizer"
+          language={language}
+          physicsConfig={physicsConfig}
+          onNavigateTab={onNavigateTab}
+        />
+      )}
+
       {/* Main Chart Container */}
       <section className="bg-[#0b1120] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl space-y-5">
         {/* Header & Quiet Metadata */}
@@ -358,8 +418,8 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
             </div>
           </div>
 
-          {/* Primary Actions */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {/* Primary Actions (Strict One Line) */}
+          <div className="flex items-center gap-2.5 flex-nowrap overflow-x-auto no-scrollbar shrink-0 max-w-full">
             <button
               type="button"
               onClick={() => {
@@ -551,7 +611,16 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400 shrink-0 tabular-nums">
+                      <div className="flex items-center gap-2.5 text-[11px] font-mono text-slate-400 shrink-0 tabular-nums">
+                        <button
+                          type="button"
+                          onClick={() => handleLiveTestTrack(track)}
+                          className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-500/50 text-cyan-300 text-[10px] font-semibold transition-colors cursor-pointer"
+                          title={isAr ? 'تشغيل هذا التسلسل لحظياً عبر المحرك' : 'Trigger this sequence live in Classic Pro Engine'}
+                        >
+                          <Zap className="w-3 h-3" />
+                          <span>{isAr ? 'اختبار حي' : 'Test Live'}</span>
+                        </button>
                         <span>
                           {isAr ? 'تثبيت' : 'Hold'}:{' '}
                           <strong className="text-cyan-300">{track.holdDurationMs}ms</strong>
@@ -834,19 +903,23 @@ export const MacroTimingVisualizer: React.FC<MacroTimingVisualizerProps> = ({
                 </div>
               </div>
 
-              {/* Engine Tick Resolution Metrics */}
+              {/* Engine Tick Resolution & Classic Pro Coupling Metrics */}
               <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800/80 text-xs font-mono tabular-nums">
                 <div>
                   <span className="text-[10px] text-slate-500 block">120Hz PhysX</span>
                   <span className="text-slate-200 font-bold">{selectedContext.segment.ticks120Hz} ticks</span>
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-500 block">240Hz PhysX</span>
-                  <span className="text-slate-200 font-bold">{selectedContext.segment.ticks240Hz} ticks</span>
+                  <span className="text-[10px] text-slate-500 block">Logitech HID</span>
+                  <span className="text-emerald-400 font-bold">
+                    {selectedContext.segment.packets1000Hz} pkt ({telemetry.logitechSync.pollingRateHz}Hz)
+                  </span>
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-500 block">1000Hz HID</span>
-                  <span className="text-emerald-400 font-bold">{selectedContext.segment.packets1000Hz} pkt</span>
+                  <span className="text-[10px] text-slate-500 block">
+                    {isAr ? 'سرعة الاختبار الحية' : 'Live Engine Speed'}
+                  </span>
+                  <span className="text-cyan-300 font-bold">{telemetry.currentVelocityUu} uu/s</span>
                 </div>
               </div>
             </div>

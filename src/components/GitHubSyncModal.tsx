@@ -42,7 +42,7 @@ export function sanitizeGitEmail(candidate?: string | null): string {
 
 export function buildGitSyncCommand(email: string): string {
   const safeEmail = sanitizeGitEmail(email);
-  return `cd /d "%LOCALAPPDATA%\\FNProMasterEngine" || cd /d "%~dp0"
+  return `cd /d "%LOCALAPPDATA%\\Rocket-engine" || cd /d "%~dp0"
 git config user.name "${GITHUB_AUTHOR}"
 git config user.email "${safeEmail}"
 git remote set-url origin ${GITHUB_REPO}
@@ -59,7 +59,7 @@ call :Log STEP "Starting GitHub repository sync (${GITHUB_REPO})"
 call :Log INFO "Author: ${GITHUB_AUTHOR} (${safeEmail})"
 
 :: 1. Navigate directly to local application directory
-set "ENGINE_DIR=%LOCALAPPDATA%\\FNProMasterEngine"
+set "ENGINE_DIR=%LOCALAPPDATA%\\Rocket-engine"
 if not exist "%ENGINE_DIR%" (
   set "ENGINE_DIR=%~dp0"
 )
@@ -472,7 +472,7 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
                 <span className="text-emerald-400 font-bold">{isAr ? 'محدد ومقفل تلقائياً' : 'Auto-Locked'}</span>
               </div>
               <div className="text-cyan-300 font-mono text-[11px] truncate bg-[#02050c] p-1.5 rounded border border-slate-800/80">
-                %LOCALAPPDATA%\FNProMasterEngine (G-HUB: {getMandatoryGHubScriptDir()})
+                %LOCALAPPDATA%\Rocket-engine (G-HUB: {getMandatoryGHubScriptDir()})
               </div>
             </div>
 

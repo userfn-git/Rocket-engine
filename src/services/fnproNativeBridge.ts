@@ -3,7 +3,7 @@
  * Strictly Native-First: Direct communication with Rust backend via Tauri IPC channels.
  */
 
-import { isTauriDesktop } from './gemini';
+import { isTauriDesktop } from './tauriRuntime';
 import { getMandatoryGHubScriptDir } from '../utils/ghubDirectoryConfig';
 
 export interface HardwareProfile {
@@ -123,7 +123,7 @@ export async function getLiveGameLogStatus(): Promise<GameLogInspection> {
 }
 
 /**
- * Initializes %TEMP%\FNProMasterEngine\ scratch buffers
+ * Initializes %TEMP%\Rocket-engine\ scratch buffers
  */
 export async function initTempScratchBuffers(): Promise<TempBuffersReport> {
   if (isTauriDesktop()) {
@@ -131,11 +131,11 @@ export async function initTempScratchBuffers(): Promise<TempBuffersReport> {
     return await invoke<TempBuffersReport>('init_temp_scratch_buffers');
   }
   return {
-    base_temp_dir: '%TEMP%\\FNProMasterEngine',
-    ring_buffer_path: '%TEMP%\\FNProMasterEngine\\buffers\\io_ring_buffer.bin',
+    base_temp_dir: '%TEMP%\\Rocket-engine',
+    ring_buffer_path: '%TEMP%\\Rocket-engine\\buffers\\io_ring_buffer.bin',
     ring_buffer_size_bytes: 65536,
-    scratch_dir: '%TEMP%\\FNProMasterEngine\\scratch',
-    ghub_stream_log: '%TEMP%\\FNProMasterEngine\\ghub_stream.log',
+    scratch_dir: '%TEMP%\\Rocket-engine\\scratch',
+    ghub_stream_log: '%TEMP%\\Rocket-engine\\ghub_stream.log',
     is_initialized: true,
   };
 }
@@ -190,7 +190,7 @@ export async function initTelemetryDb(): Promise<string> {
     const { invoke } = await getTauriCore();
     return await invoke<string>('init_telemetry_db');
   }
-  return 'SQLite WAL Telemetry Database Initialized (%APPDATA%\\FNProMasterEngine\\fnpro_telemetry.db)';
+  return 'SQLite WAL Telemetry Database Initialized (%APPDATA%\\Rocket-engine\\rocket_engine_telemetry.db)';
 }
 
 /**
@@ -211,76 +211,6 @@ export async function detectSystemPython(): Promise<PythonEnvironmentInfo> {
     has_pandas: true,
   };
 }
-
-/**
- * Saves Ballchasing.com API token to %APPDATA%\FNProMasterEngine\vault.key
- */
-export async function saveBallchasingToken(token: string): Promise<boolean> {
-  if (isTauriDesktop()) {
-    try {
-      const { invoke } = await getTauriCore();
-      return await invoke<boolean>('save_ballchasing_token', { token });
-    } catch {
-      // Fallback to localStorage
-    }
-  }
-  if (typeof window !== 'undefined') {
-    localStorage.setItem('fnpro_ballchasing_token_v2', token);
-  }
-  return true;
-}
-
-/**
- * Gets Ballchasing.com API token from vault or localStorage
- */
-export async function getBallchasingToken(): Promise<string> {
-  if (isTauriDesktop()) {
-    try {
-      const { invoke } = await getTauriCore();
-      const token = await invoke<string>('get_ballchasing_token');
-      if (token) return token;
-    } catch {
-      // Fallback
-    }
-  }
-  if (typeof window !== 'undefined') {
-    return localStorage.getItem('fnpro_ballchasing_token_v2') || '';
-  }
-  return '';
-}
-
-/**
- * Fetches replay stats from Ballchasing.com REST API
- */
-export async function fetchBallchasingReplayStats(replayId: string, token?: string): Promise<any> {
-  if (isTauriDesktop()) {
-    const { invoke } = await getTauriCore();
-    return await invoke<any>('fetch_ballchasing_replay_stats', { replayId, token });
-  }
-  // Browser preview mock response
-  return {
-    id: replayId || '123e4567-e89b-12d3-a456-426614174000',
-    title: 'Ranked 3v3 Match Analysis',
-    status: 'ok',
-    rocket_league_id: '772910398',
-    map_code: 'DFHStadium_P',
-    duration: 312,
-    blue: {
-      goals: 3,
-      players: [
-        { name: 'fnprospace', score: 620, goals: 2, saves: 3, shots: 5, boost_usage: 84.5 }
-      ]
-    },
-    orange: {
-      goals: 1,
-      players: [
-        { name: 'Opponent_Alpha', score: 380, goals: 1, saves: 1, shots: 3, boost_usage: 71.0 }
-      ]
-    }
-  };
-}
-
-export const fetchBallchasingStats = fetchBallchasingReplayStats;
 
 /**
  * Invokes Rust backend to generate the exact Bipolar 1000Hz Lua template

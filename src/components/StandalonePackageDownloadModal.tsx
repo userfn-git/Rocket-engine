@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { PhysicsConfig, KeyBinding, MacroTimingConfig, Language } from '../types/engine';
 import { generatePythonQtScript } from '../utils/pythonQtGenerator';
+import {
+  buildAllInLine1WithWindowsExe,
+  downloadBuildWindowsExeScript,
+  BUILD_WINDOWS_EXE_POWERSHELL_CMD,
+} from '../services/windowsExeBuilder';
 import { 
   Download, 
   Check, 
@@ -274,6 +279,67 @@ goto :eof
           <div className="flex items-center gap-2 text-emerald-400">
             <Check className="w-4 h-4 shrink-0" />
             <span>{isAr ? 'سقف السوبرسونيك (2200-2300 uu)' : 'Supersonic Cap 2200-2300 uu/s'}</span>
+          </div>
+        </div>
+
+        {/* Primary Windows 11 Standalone EXE Builder (ClassicPro.ps1 — All 6 Lines) */}
+        <div className="p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-emerald-300 font-mono">
+                {isAr
+                  ? 'الخيار الرئيسي: بناء برنامج Windows 11 EXE عبر ClassicPro.ps1'
+                  : 'Primary: Build Windows 11 Standalone EXE via ClassicPro.ps1'}
+              </div>
+              <div className="text-[11px] text-slate-300 mt-0.5">
+                {isAr
+                  ? 'يشمل جميع المسارات الستة + src-tauri/build.rs + MSVC auto-init + dist-exe\\Rocket-engine.exe + Logitech LED SDK'
+                  : 'Includes all 6 lines, src-tauri/build.rs, MSVC auto-init, dist-exe\\Rocket-engine.exe, and Logitech LED SDK'}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  buildAllInLine1WithWindowsExe({
+                    physicsConfig,
+                    keybindings,
+                    macroTimings: timings,
+                    sourceLine: 'standalone_modal',
+                  })
+                }
+                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg transition-colors cursor-pointer font-mono"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isAr ? 'حزمة EXE الكاملة (.zip)' : 'Download EXE Kit (.zip)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={downloadBuildWindowsExeScript}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 rounded-lg transition-colors cursor-pointer font-mono"
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                <span>ClassicPro.ps1</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="p-2 bg-slate-950 rounded-lg border border-slate-800 flex items-center justify-between gap-2 text-xs font-mono">
+            <code dir="ltr" className="text-cyan-300 text-[11px] truncate">
+              {BUILD_WINDOWS_EXE_POWERSHELL_CMD}
+            </code>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(BUILD_WINDOWS_EXE_POWERSHELL_CMD).catch(() => {});
+                setCopiedBatch(true);
+                setTimeout(() => setCopiedBatch(false), 2000);
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-cyan-500 hover:bg-cyan-400 text-slate-950 rounded transition-colors cursor-pointer shrink-0"
+            >
+              {copiedBatch ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              <span>{copiedBatch ? (isAr ? 'تم النسخ!' : 'Copied!') : isAr ? 'نسخ الأمر' : 'Copy'}</span>
+            </button>
           </div>
         </div>
 

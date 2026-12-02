@@ -5,7 +5,7 @@
  */
 
 import { PhysicsConfig, KeyBinding, SUPERSONIC_MAX_UU } from '../types/engine';
-import { isTauriDesktop } from './gemini';
+import { isTauriDesktop } from './tauriRuntime';
 
 export interface EpicGamesAuthConfig {
   clientId: string;

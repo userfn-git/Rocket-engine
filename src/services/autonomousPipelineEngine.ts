@@ -1,5 +1,5 @@
-import { MacroTimingConfig, PhysicsConfig } from '../types/engine';
-import { INITIAL_MACRO_TIMINGS, INITIAL_PHYSICS_CONFIG } from '../data/initialData';
+import type { MacroTimingConfig, PhysicsConfig } from '../types/engine.ts';
+import { INITIAL_MACRO_TIMINGS, INITIAL_PHYSICS_CONFIG } from '../data/initialData.ts';
 
 export type PipelineModuleCategory = 'compiler' | 'shm_bridge' | 'lua_core' | 'powershell' | 'native_c';
 
@@ -72,12 +72,16 @@ export interface AutonomousShmTelemetryState {
 export interface CompiledProZoneOutput {
   params: ProZoneParams;
   compileTimeMs: number;
+  buildChecksum: string;
   radialLut256: number[];
   calibratedVector: [number, number];
   activeZoneInputJson: string;
   zoneMomentumHpp: string;
   zoneMomentumLua: string;
+  zoneMomentumRs: string;
 }
+
+export const PRO_ZONE_OVERRIDES_STORAGE_KEY = 'fnpro_pro_zone_overrides_v2';
 
 export const SHM_TAGNAME = 'fn_rocket_league_telemetry_shm';
 export const SHM_SIZE_BYTES = 1024;
@@ -99,6 +103,31 @@ export const DEFAULT_PRO_ZONE_PARAMS: ProZoneParams = {
   angularDampingFloor: 0.14,
 };
 
+export function loadProZoneOverrides(): Partial<ProZoneParams> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(PRO_ZONE_OVERRIDES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<ProZoneParams>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveProZoneOverrides(overrides: Partial<ProZoneParams>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (Object.keys(overrides).length === 0) {
+      window.localStorage.removeItem(PRO_ZONE_OVERRIDES_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(PRO_ZONE_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export const AUTONOMOUS_PIPELINE_MODULES: AutonomousModuleDescriptor[] = [
   {
     id: 'zone_compiler',
@@ -108,8 +137,8 @@ export const AUTONOMOUS_PIPELINE_MODULES: AutonomousModuleDescriptor[] = [
     language: 'python',
     assetPath: '/assets/aistudio/zone_compiler_ddb97446.py',
     deployPath: 'scripts/zone_compiler.py',
-    runtimeRole: 'Generates 256-entry PRO_RADIAL_LUT, zone_momentum.hpp, zone_momentum.lua & active_zone_input.json',
-    runtimeRoleAr: 'يولّد مصفوفة 256-LUT وملفات C++ و Lua و JSON لإعدادات الكيبورد والكنترولر',
+    runtimeRole: 'Generates 256-entry PRO_RADIAL_LUT, zone_momentum.hpp, zone_momentum.lua, pro_zone_lut.rs & active_zone_input.json',
+    runtimeRoleAr: 'يولّد مصفوفة 256-LUT وملفات C++ و Lua و Rust و JSON لجميع البناءات (Web / EXE / LGHUB)',
   },
   {
     id: 'pyrocketsim_seqlock',
@@ -202,6 +231,7 @@ export const AUTONOMOUS_PIPELINE_MODULES: AutonomousModuleDescriptor[] = [
 ];
 
 function clamp(v: number, lo: number, hi: number): number {
+  if (!Number.isFinite(v)) return lo;
   return Math.max(lo, minNum(hi, v));
 }
 
@@ -210,8 +240,43 @@ function minNum(a: number, b: number): number {
 }
 
 /**
+ * Deterministic 32-bit FNV-1a hex checksum over the 256-entry LUT so every build target
+ * (Web/Vite, C++ HPP, Lua 5.4, Rust/Tauri, Logitech LGHUB, Windows EXE) can verify exact parity.
+ */
+export function computeProZoneLutChecksum(lut: number[]): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < lut.length; i++) {
+    const quantized = Math.round(clamp(lut[i], 0, 1) * 1_000_000);
+    hash ^= quantized & 0xff;
+    hash = Math.imul(hash, 0x01000193);
+    hash ^= (quantized >>> 8) & 0xff;
+    hash = Math.imul(hash, 0x01000193);
+    hash ^= (quantized >>> 16) & 0xff;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `LUT256-${(hash >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+}
+
+/**
+ * O(1) 256-entry LUT sampler matching C++ PRO_RADIAL_LUT, Lua M.sample_lut, and Rust sample_pro_zone_lut.
+ */
+export function sampleProZoneLut256(lut: number[], normMag: number, interpolate = false): number {
+  if (!Array.isArray(lut) || lut.length === 0) return clamp(normMag, 0, 1);
+  const clamped = clamp(normMag, 0, 1);
+  const maxIdx = lut.length - 1;
+  const scaled = clamped * maxIdx;
+  if (!interpolate) {
+    return lut[Math.floor(scaled)] ?? 0;
+  }
+  const lo = Math.floor(scaled);
+  const hi = Math.min(maxIdx, lo + 1);
+  const frac = scaled - lo;
+  return Number((lut[lo] * (1 - frac) + lut[hi] * frac).toFixed(6));
+}
+
+/**
  * Derive Pro Zone parameters dynamically from the engine's live PhysicsConfig
- * combined with optional tuned zone overrides.
+ * combined with optional tuned zone overrides (with deadzone ordering invariants enforced).
  */
 export function buildProZoneParams(
   physicsConfig: PhysicsConfig = INITIAL_PHYSICS_CONFIG,
@@ -224,18 +289,42 @@ export function buildProZoneParams(
     overrides?.fastAerialPitchBias ??
     Number(clamp(physicsConfig.aerialSense * 0.76, 0.9, 1.5).toFixed(3));
 
+  const rawInner = overrides?.innerDeadzone ?? physicsConfig.internalDeadzone;
+  const innerDeadzone = Number(clamp(rawInner, 0.01, 0.35).toFixed(4));
+  const rawOuter = overrides?.outerDeadzone ?? DEFAULT_PRO_ZONE_PARAMS.outerDeadzone;
+  const outerDeadzone = Number(clamp(rawOuter, Math.max(innerDeadzone + 0.15, 0.5), 1.0).toFixed(4));
+  const rawDodge = overrides?.dodgeDeadzone ?? physicsConfig.dodgeDeadzone;
+  const dodgeDeadzone = Number(clamp(rawDodge, 0.01, 0.95).toFixed(4));
+
   return {
     ...DEFAULT_PRO_ZONE_PARAMS,
-    innerDeadzone: Number(clamp(physicsConfig.internalDeadzone, 0.01, 0.35).toFixed(4)),
-    dodgeDeadzone: Number(clamp(physicsConfig.dodgeDeadzone, 0.01, 0.95).toFixed(4)),
-    lightnessMicroGain: lightnessGain,
-    fastAerialPitchBias: fastPitchBias,
     ...overrides,
+    innerDeadzone,
+    outerDeadzone,
+    dodgeDeadzone,
+    stallYawTolerance: Number(
+      clamp(overrides?.stallYawTolerance ?? DEFAULT_PRO_ZONE_PARAMS.stallYawTolerance, 0.01, 0.35).toFixed(4)
+    ),
+    stallFlipResetLock: Number(
+      clamp(overrides?.stallFlipResetLock ?? DEFAULT_PRO_ZONE_PARAMS.stallFlipResetLock, 0.5, 1.0).toFixed(4)
+    ),
+    lightnessMicroGain: Number(clamp(lightnessGain, 0.5, 2.2).toFixed(3)),
+    weightMomentumRetention: Number(
+      clamp(overrides?.weightMomentumRetention ?? DEFAULT_PRO_ZONE_PARAMS.weightMomentumRetention, 0.0, 1.0).toFixed(3)
+    ),
+    fastAerialPitchBias: Number(clamp(fastPitchBias, 0.5, 2.0).toFixed(3)),
+    airDragCompensation: Number(
+      clamp(overrides?.airDragCompensation ?? DEFAULT_PRO_ZONE_PARAMS.airDragCompensation, 0.85, 1.35).toFixed(3)
+    ),
+    angularDampingFloor: Number(
+      clamp(overrides?.angularDampingFloor ?? DEFAULT_PRO_ZONE_PARAMS.angularDampingFloor, 0.01, 0.5).toFixed(3)
+    ),
   };
 }
 
 /**
  * Exact TypeScript implementation of zone_compiler.py::compute_pro_zone_curve
+ * Guarantees finite, deadzone-locked [0.0, 1.0] transfer response.
  */
 export function computeProZoneCurve(
   rawMag: number,
@@ -245,16 +334,22 @@ export function computeProZoneCurve(
   weightRetention: number,
   airComp: number
 ): number {
-  if (rawMag <= dIn) return 0;
-  const span = Math.max(dOut - dIn, 1e-5);
-  const norm = clamp((rawMag - dIn) / span, 0, 1);
+  const safeRaw = clamp(rawMag, 0, 1);
+  const safeIn = clamp(dIn, 0, 0.85);
+  const safeOut = clamp(dOut, safeIn + 0.05, 1.0);
+  if (safeRaw <= safeIn) return 0;
+
+  const span = Math.max(safeOut - safeIn, 1e-5);
+  const norm = clamp((safeRaw - safeIn) / span, 0, 1);
+  const safeGain = Math.max(lightGain, 0.1);
+  const safeRet = clamp(weightRetention, 0, 1);
 
   let stageVal: number;
   if (norm < 0.45) {
-    stageVal = Math.pow(norm / 0.45, 1.0 / Math.max(lightGain, 0.1)) * 0.45;
+    stageVal = Math.pow(norm / 0.45, 1.0 / safeGain) * 0.45;
   } else {
     const upperT = (norm - 0.45) / 0.55;
-    const blended = Math.pow(upperT, 1.08) * weightRetention + upperT * (1.0 - weightRetention);
+    const blended = Math.pow(upperT, 1.08) * safeRet + upperT * (1.0 - safeRet);
     stageVal = 0.45 + blended * 0.55;
   }
 
@@ -264,7 +359,7 @@ export function computeProZoneCurve(
 
 /**
  * Compiles the live 256-entry PRO_RADIAL_LUT, C++ header (zone_momentum.hpp),
- * Lua module (zone_momentum.lua), and active_zone_input.json from live config.
+ * Lua module (zone_momentum.lua), Rust module (pro_zone_lut.rs), and active_zone_input.json.
  */
 export function compileDynamicZoneBundle(
   physicsConfig: PhysicsConfig,
@@ -275,18 +370,23 @@ export function compileDynamicZoneBundle(
   const p = buildProZoneParams(physicsConfig, overrides);
 
   const lut: number[] = [];
+  let prevVal = 0;
   for (let i = 0; i < 256; i++) {
-    lut.push(
-      computeProZoneCurve(
-        i / 255.0,
-        p.innerDeadzone,
-        p.outerDeadzone,
-        p.lightnessMicroGain,
-        p.weightMomentumRetention,
-        p.airDragCompensation
-      )
+    const rawVal = computeProZoneCurve(
+      i / 255.0,
+      p.innerDeadzone,
+      p.outerDeadzone,
+      p.lightnessMicroGain,
+      p.weightMomentumRetention,
+      p.airDragCompensation
     );
+    // Guarantee non-decreasing monotonicity across all 256 LUT bins for smooth steering/aerial response
+    const monotonic = i === 0 ? 0 : Math.max(prevVal, rawVal);
+    prevVal = monotonic;
+    lut.push(Number(clamp(monotonic, 0, 1).toFixed(6)));
   }
+
+  const buildChecksum = computeProZoneLutChecksum(lut);
 
   let vx = stickVector[0];
   const vy = stickVector[1];
@@ -298,14 +398,7 @@ export function compileDynamicZoneBundle(
   let outVx = 0;
   let outVy = 0;
   if (rawR > 1e-6) {
-    const scaledR = computeProZoneCurve(
-      rawR,
-      p.innerDeadzone,
-      p.outerDeadzone,
-      p.lightnessMicroGain,
-      p.weightMomentumRetention,
-      p.airDragCompensation
-    );
+    const scaledR = sampleProZoneLut256(lut, rawR, true);
     const ratio = scaledR / rawR;
     outVx = Number(clamp(vx * ratio, -1, 1).toFixed(6));
     outVy = Number(clamp(vyAerial * ratio, -1, 1).toFixed(6));
@@ -315,8 +408,18 @@ export function compileDynamicZoneBundle(
     engine: 'FNEngine-Win64',
     profile: p.profileName,
     input_device: p.inputDevice,
+    lut_checksum: buildChecksum,
+    build_targets: [
+      'web_vite',
+      'node_server',
+      'cpp_hpp',
+      'lua_54',
+      'logitech_lghub',
+      'rust_tauri',
+      'windows_exe',
+    ],
     timestamp: Math.floor(Date.now() / 1000),
-    lua_dll_path: 'D:\\fn_physics_engine\\lua\\win64\\lua54.dll',
+    lua_dll_path: '%FNPRO_ENGINE_HOME%\\lua\\win64\\lua54.dll',
     mechanics: {
       inner_deadzone: p.innerDeadzone,
       outer_deadzone: p.outerDeadzone,
@@ -336,8 +439,12 @@ export function compileDynamicZoneBundle(
   const lutCpp = lut.map((v) => `${v.toFixed(6)}f`).join(', ');
   const zoneMomentumHpp = `#pragma once
 #include <array>
+#include <algorithm>
+#include <cmath>
 
+// Auto-generated by FN-Physics Pro Zone 256-LUT Compiler (Checksum: ${buildChecksum})
 namespace fn::physics::zone {
+    constexpr const char* LUT_CHECKSUM        = "${buildChecksum}";
     constexpr float INNER_DEADZONE            = ${p.innerDeadzone.toFixed(6)}f;
     constexpr float OUTER_DEADZONE            = ${p.outerDeadzone.toFixed(6)}f;
     constexpr float DODGE_DEADZONE            = ${p.dodgeDeadzone.toFixed(6)}f;
@@ -350,13 +457,20 @@ namespace fn::physics::zone {
     constexpr float ANGULAR_DAMPING_FLOOR     = ${p.angularDampingFloor.toFixed(6)}f;
 
     constexpr std::array<float, 256> PRO_RADIAL_LUT = { ${lutCpp} };
+
+    inline float sample_lut(float norm_mag) noexcept {
+        const float clamped = std::clamp(norm_mag, 0.0f, 1.0f);
+        const std::size_t idx = static_cast<std::size_t>(clamped * 255.0f);
+        return PRO_RADIAL_LUT[idx];
+    }
 }
 `;
 
   const luaLut = lut.map((v) => v.toFixed(6)).join(', ');
-  const zoneMomentumLua = `-- Auto-generated by FN-Physics Pro Zone Compiler (Dynamic Autonomous Sync)
+  const zoneMomentumLua = `-- Auto-generated by FN-Physics Pro Zone 256-LUT Compiler (Checksum: ${buildChecksum})
 local M = {
     profile_name = "${p.profileName}",
+    lut_checksum = "${buildChecksum}",
     inner_deadzone = ${p.innerDeadzone.toFixed(6)},
     outer_deadzone = ${p.outerDeadzone.toFixed(6)},
     dodge_deadzone = ${p.dodgeDeadzone.toFixed(6)},
@@ -378,15 +492,47 @@ end
 return M
 `;
 
+  const rustLut = lut.map((v) => `${v.toFixed(6)}_f32`).join(', ');
+  const zoneMomentumRs = `// Auto-generated by FN-Physics Pro Zone 256-LUT Compiler (Checksum: ${buildChecksum})
+#[allow(dead_code)]
+pub const PRO_ZONE_LUT_CHECKSUM: &str = "${buildChecksum}";
+#[allow(dead_code)]
+pub const INNER_DEADZONE: f32 = ${p.innerDeadzone.toFixed(6)}_f32;
+#[allow(dead_code)]
+pub const OUTER_DEADZONE: f32 = ${p.outerDeadzone.toFixed(6)}_f32;
+#[allow(dead_code)]
+pub const DODGE_DEADZONE: f32 = ${p.dodgeDeadzone.toFixed(6)}_f32;
+#[allow(dead_code)]
+pub const LIGHTNESS_MICRO_GAIN: f32 = ${p.lightnessMicroGain.toFixed(6)}_f32;
+#[allow(dead_code)]
+pub const WEIGHT_MOMENTUM_RETENTION: f32 = ${p.weightMomentumRetention.toFixed(6)}_f32;
+#[allow(dead_code)]
+pub const FAST_AERIAL_PITCH_BIAS: f32 = ${p.fastAerialPitchBias.toFixed(6)}_f32;
+#[allow(dead_code)]
+pub const AIR_DRAG_COMPENSATION: f32 = ${p.airDragCompensation.toFixed(6)}_f32;
+
+#[allow(dead_code)]
+pub const PRO_RADIAL_LUT_256: [f32; 256] = [ ${rustLut} ];
+
+#[allow(dead_code)]
+pub fn sample_pro_zone_lut(norm_mag: f32) -> f32 {
+    let clamped = norm_mag.clamp(0.0, 1.0);
+    let idx = (clamped * 255.0).floor() as usize;
+    PRO_RADIAL_LUT_256[idx.min(255)]
+}
+`;
+
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   return {
     params: p,
     compileTimeMs: Number(Math.max(0.05, t1 - t0).toFixed(2)),
+    buildChecksum,
     radialLut256: lut,
     calibratedVector: [outVx, outVy],
     activeZoneInputJson: JSON.stringify(inputPayload, null, 2),
     zoneMomentumHpp,
     zoneMomentumLua,
+    zoneMomentumRs,
   };
 }
 

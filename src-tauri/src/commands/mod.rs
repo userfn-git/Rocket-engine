@@ -176,7 +176,7 @@ pub async fn init_temp_scratch_buffers() -> Result<TempBuffersReport, String> {
     }
 
     if !ghub_stream_log.exists() {
-        let _ = fs::write(&ghub_stream_log, format!("[{}] FNPro Master Engine 1000Hz G-HUB Stream Initialized\n", chrono_now_iso()));
+        let _ = fs::write(&ghub_stream_log, format!("[{}] Rocket-engine 1000Hz G-HUB Stream Initialized\n", chrono_now_iso()));
     }
 
     Ok(TempBuffersReport {
@@ -238,7 +238,7 @@ pub async fn generate_ghub_bipolar_lua_template(deadzone: Option<f64>, exponent:
     let exp = exponent.unwrap_or(1.35);
 
     let script = format!(r#"-- =======================================================================
--- FNPRO MASTER ENGINE v4.2.0 - BIPOLAR 1000HZ DIRECTINPUT LUA TEMPLATE
+-- ROCKET-ENGINE v2.0 - BIPOLAR 1000HZ DIRECTINPUT LUA TEMPLATE
 -- TARGET: %LOCALAPPDATA%\LGHUB\scripts\{{UUIDv4}}\script.lua
 -- =======================================================================
 
@@ -594,7 +594,7 @@ pub async fn fetch_ballchasing_replay_stats(
     let url = format!("https://ballchasing.com/api/replays/{}", clean_id);
 
     let mut req = client.get(&url)
-        .header("User-Agent", "FNProMasterEngine/2.0 (Windows 11 x64; DirectInput 1000Hz)");
+        .header("User-Agent", "Rocket-engine/2.0 (Windows 11 x64; DirectInput 1000Hz)");
 
     if !auth_token.is_empty() {
         req = req.header("Authorization", auth_token);
@@ -874,7 +874,7 @@ pub async fn fetch_liquipedia_meta() -> Result<LiquipediaRatingResponse, String>
         .get(url)
         .header(
             "User-Agent",
-            "FNProMasterEngine/2.0 (Windows 11 x64; contact: fnprospace@gmail.com)",
+            "Rocket-engine/2.0 (Windows 11 x64; contact: fnprospace@gmail.com)",
         )
         .header("Accept-Encoding", "gzip")
         .send()
@@ -1093,3 +1093,66 @@ pub fn get_system_specs() -> NativeSystemSpecs {
         demo_dir_path: demo,
     }
 }
+
+#[tauri::command]
+pub fn run_build_windows_exe(launch_exe: Option<bool>) -> Result<String, String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(home) = std::env::var("ROCKET_ENGINE_HOME") {
+        candidates.push(PathBuf::from(home).join("ClassicPro.ps1"));
+    }
+    if let Ok(home) = std::env::var("FNPRO_ENGINE_HOME") {
+        candidates.push(PathBuf::from(home).join("ClassicPro.ps1"));
+    }
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local_app).join("Rocket-engine").join("ClassicPro.ps1"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("ClassicPro.ps1"));
+        if let Some(parent) = cwd.parent() {
+            candidates.push(parent.join("ClassicPro.ps1"));
+        }
+    }
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            candidates.push(exe_dir.join("ClassicPro.ps1"));
+            if let Some(p1) = exe_dir.parent() {
+                candidates.push(p1.join("ClassicPro.ps1"));
+            }
+        }
+    }
+
+    let script_path = candidates
+        .into_iter()
+        .find(|p| p.exists())
+        .ok_or_else(|| "ClassicPro.ps1 not found near executable, %LOCALAPPDATA%\\Rocket-engine, or ROCKET_ENGINE_HOME.".to_string())?;
+
+    let mut args = vec![
+        "-NoProfile".to_string(),
+        "-ExecutionPolicy".to_string(),
+        "Bypass".to_string(),
+        "-File".to_string(),
+        script_path.to_string_lossy().to_string(),
+    ];
+    if launch_exe.unwrap_or(true) {
+        args.push("-LaunchExe".to_string());
+    }
+
+    Command::new("powershell")
+        .args(&args)
+        .spawn()
+        .map_err(|e| format!("Failed to spawn PowerShell for ClassicPro.ps1: {}", e))?;
+
+    Ok(format!("Launched ClassicPro.ps1 from {}", script_path.display()))
+}
+
+#[tauri::command]
+pub fn get_pro_zone_lut_info() -> serde_json::Value {
+    serde_json::json!({
+        "engine": "Rocket-engine",
+        "checksum": pro_zone_lut::PRO_ZONE_LUT_CHECKSUM,
+        "entries_count": pro_zone_lut::PRO_RADIAL_LUT_256.len(),
+        "sample_mid": pro_zone_lut::sample_pro_zone_lut(0.5_f32),
+    })
+}
+
+

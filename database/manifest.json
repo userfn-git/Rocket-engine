@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "3.0.0",
+  "engine": "Rocket-engine",
+  "architecture": "synchronized-4-tier-hierarchy",
+  "environmentMode": "LOCAL_PC_ONLY",
+  "zeroExternalApis": true,
+  "localEnvPath": "./local-env.json",
+  "isolationPolicy": {
+    "externalDatabaseFilesOnly": true,
+    "cloudAutoConnect": false,
+    "externalCloudApisDisabled": true,
+    "authorizedDevicesOnly": true,
+    "allowMockOrUnapprovedDevices": false,
+    "requireExplicitUserConfirmationForDevice": true,
+    "blockedDeviceIdentifiers": ["Motorola"],
+    "forbiddenInsideSrc": ["*.db", "*.sqlite", "*.sqlite3", "*.sql", "firestore.rules", "firebase-blueprint.json"],
+    "forbiddenInsideSrcTauri": ["*.db", "*.sqlite", "*.sqlite3", "firestore.rules"],
+    "singleFrontendBoundary": "src/hierarchy/tier1-trunks/database/index.ts",
+    "singleTauriBoundary": "src-tauri/src/lib.rs#get_telemetry_db_path"
+  },
+  "stores": {
+    "localSqliteWal": {
+      "provider": "SQLite3 WAL Mode (Pure Local PC · Zero External APIs)",
+      "primary": true,
+      "runtimePath": "%APPDATA%\\Rocket-engine\\rocket_engine_telemetry.db",
+      "schemaPath": "./sqlite_wal_schema.sql",
+      "walAutoCheckpointKb": 1024,
+      "tables": [
+        "engine_sessions",
+        "physics_calibrations",
+        "input_telemetry_ticks",
+        "replay_analytics_vault"
+      ]
+    }
+  }
+}

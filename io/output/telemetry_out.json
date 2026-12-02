@@ -1,0 +1,18 @@
+{
+  "profile_name": "FN_KBM_COMPETITIVE_005",
+  "input_device": "KBM_DIGITAL_PRECISION",
+  "inner_deadzone": 0.05,
+  "outer_deadzone": 0.98,
+  "dodge_deadzone": 0.05,
+  "stall_yaw_tolerance": 0.085,
+  "stall_flip_reset_lock": 0.96,
+  "lightness_micro_gain": 1.26,
+  "weight_momentum_retention": 0.95,
+  "fast_aerial_pitch_bias": 1.14,
+  "air_drag_compensation": 1.09,
+  "angular_damping_floor": 0.14,
+  "last_stick_vector": [
+    0.22,
+    -0.84
+  ]
+}

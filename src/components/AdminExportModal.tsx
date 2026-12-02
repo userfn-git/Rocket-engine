@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import JSZip from 'jszip';
 import { getAllProjectFiles } from '../utils/sourceBundleRegistry';
-import { Language, GameProfile, PhysicsConfig, KeyBinding } from '../types/engine';
+import { Language, GameProfile, PhysicsConfig, KeyBinding, MacroTimingConfig } from '../types/engine';
 import { 
   VersionSnapshot, 
   createVersionSnapshot, 
@@ -17,33 +17,37 @@ import {
   FolderArchive, 
   FileCode, 
   Terminal, 
-  ShieldCheck, 
   Copy, 
   Check, 
   Cpu, 
   HardDrive, 
-  BookOpen, 
-  GitBranch,
   Layers,
-  Sparkles,
   Bookmark,
   Camera,
-  History,
   RotateCcw,
   Plus,
   Trash2,
   Upload,
   Calendar,
   Clock,
-  Settings
+  GitBranch,
 } from 'lucide-react';
 
 import { UnifiedMasterProfileArm } from '../services/unifiedProfileArm';
+
+export type AdminHubTab =
+  | 'zip_exporter'
+  | 'system_snapshots'
+  | 'file_manifest'
+  | 'bootstrapper'
+  | 'powershell_psm1'
+  | 'git_workflow';
 
 interface AdminExportModalProps {
   isOpen: boolean;
   onClose: () => void;
   language: Language;
+  initialTab?: AdminHubTab;
   profiles?: GameProfile[];
   physicsConfig?: PhysicsConfig;
   keybindings?: KeyBinding[];
@@ -51,13 +55,17 @@ interface AdminExportModalProps {
   unifiedProfileArm?: UnifiedMasterProfileArm;
   onRestorePhysicsConfig?: (config: PhysicsConfig) => void;
   onRestoreKeybindings?: (bindings: KeyBinding[]) => void;
+  onRestoreMacroTimings?: (timings: MacroTimingConfig) => void;
   onRestoreProfiles?: (profiles: GameProfile[]) => void;
+  onImportProfiles?: (profiles: GameProfile[]) => void;
+  onDispatchToast?: (msg: string) => void;
 }
 
 export const AdminExportModal: React.FC<AdminExportModalProps> = ({
   isOpen,
   onClose,
   language,
+  initialTab,
   profiles = [],
   physicsConfig,
   keybindings = [],
@@ -65,14 +73,23 @@ export const AdminExportModal: React.FC<AdminExportModalProps> = ({
   unifiedProfileArm,
   onRestorePhysicsConfig,
   onRestoreKeybindings,
+  onRestoreMacroTimings,
   onRestoreProfiles,
+  onImportProfiles,
+  onDispatchToast,
 }) => {
   const isAr = language === 'ar';
   const [isZipping, setIsZipping] = useState<boolean>(false);
   const [zipProgress, setZipProgress] = useState<number>(0);
   const [downloadSuccessToast, setDownloadSuccessToast] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'zip_exporter' | 'system_snapshots' | 'bootstrapper' | 'powershell_psm1' | 'git_workflow' | 'file_manifest'>('zip_exporter');
+  const [activeTab, setActiveTab] = useState<AdminHubTab>(initialTab || 'zip_exporter');
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   // System Restore Points & Snapshots state
   const [snapshots, setSnapshots] = useState<VersionSnapshot[]>(() => loadSnapshotsFromStorage());
@@ -147,7 +164,7 @@ export const AdminExportModal: React.FC<AdminExportModalProps> = ({
       setDownloadSuccessToast(
         isAr 
           ? `✓ تم تحميل الحزمة الكاملة (${fileEntries.length} ملفات · ${(totalBytes / 1024).toFixed(1)} KB) بنجاح!` 
-          : `✓ Successfully packaged & downloaded fnpro-master-engine-source.zip (${fileEntries.length} files · ${(totalBytes / 1024).toFixed(1)} KB)`
+          : `✓ Successfully packaged & downloaded rocket-engine-source.zip (${fileEntries.length} files · ${(totalBytes / 1024).toFixed(1)} KB)`
       );
       setTimeout(() => setDownloadSuccessToast(null), 4500);
     } catch (err: unknown) {
@@ -159,7 +176,7 @@ export const AdminExportModal: React.FC<AdminExportModalProps> = ({
   };
 
   const bootstrapperScript = projectFiles['install_dependencies.ps1'] || '';
-  const psm1Script = projectFiles['FNProEngine.psm1'] || '';
+  const psm1Script = projectFiles['Rocket-engine.psm1'] || '';
 
   // SNAPSHOT MANAGEMENT HANDLERS
   const handleCreateSnapshot = () => {
@@ -263,34 +280,36 @@ git push -u origin main
 `;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md">
       <div 
-        className="bg-[#0b1120] border border-cyan-500/40 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl shadow-cyan-950/40 overflow-hidden font-sans"
+        className="bg-[#0b1120] border border-cyan-500/40 rounded-2xl w-full max-w-6xl max-h-[94vh] flex flex-col shadow-2xl shadow-cyan-950/40 overflow-hidden font-sans"
         dir={isAr ? 'rtl' : 'ltr'}
+        data-testid="admin-dev-hub-modal"
       >
         {/* Modal Header */}
-        <div className="p-5 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-950/80 border border-cyan-500/40 flex items-center justify-center text-cyan-400">
+        <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-cyan-950/80 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
               <FolderArchive className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-bold text-white tracking-wide">
-                  {isAr ? 'مركز تصدير الكود وإدارة نقاط الاستعادة' : 'FNPro Source Exporter & System Restore Hub'}
+                  {isAr ? 'إدارة المحرك والمطورين (الوضع المحلي المستقل)' : 'Engine Admin & Local Developer Hub'}
                 </h2>
-                <span className="px-2 py-0.5 text-[10px] font-mono bg-cyan-950 text-cyan-300 border border-cyan-500/30 rounded font-bold">
-                  ZERO MOCKS · 100% PRODUCTION CODE
+                <span className="px-2 py-0.5 text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-500/30 rounded font-bold">
+                  LOCAL PC ONLY · ZERO EXTERNAL APIS
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5 font-mono">
+              <p className="text-xs text-slate-400 mt-0.5 font-mono truncate">
                 Author: <strong className="text-cyan-300">userfn-git</strong> · Email: <strong className="text-amber-300">fnprospace@gmail.com</strong>
               </p>
             </div>
           </div>
           <button 
             onClick={onClose} 
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer"
+            aria-label={isAr ? 'إغلاق' : 'Close'}
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -304,36 +323,46 @@ git push -u origin main
           </div>
         )}
 
-        {/* Tab Navigation */}
-        <div className="flex items-center gap-1 px-5 pt-3 border-b border-slate-800 bg-slate-950/40 overflow-x-auto no-scrollbar">
-          {[
-            { id: 'zip_exporter', label: isAr ? 'حزم وتحميل المشروع (.ZIP)' : 'Full Source Exporter (.ZIP)', icon: Download },
-            { id: 'system_snapshots', label: isAr ? `نقاط استعادة وتطوير المحرك (${snapshots.length})` : `System Restore Points (${snapshots.length})`, icon: Bookmark },
-            { id: 'file_manifest', label: isAr ? 'فهرس الملفات الحقيقية' : `Project Tree (${fileEntries.length} Files)`, icon: Layers },
-            { id: 'bootstrapper', label: isAr ? 'مثبت وندوز 11 (install_dependencies.ps1)' : 'Windows Bootstrapper (.ps1)', icon: Terminal },
-            { id: 'powershell_psm1', label: isAr ? 'موديول بنشمارك (FNProEngine.psm1)' : 'DirectInput Module (.psm1)', icon: Cpu },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
-                className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold border-b-2 transition-all whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'border-cyan-400 text-cyan-300 bg-slate-900/60'
-                    : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/30'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+        {/* Tab Navigation: Core Local Engine Admin & Dev Tools */}
+        <div className="px-5 pt-2.5 border-b border-slate-800/80 bg-slate-950/50">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            <span className="text-[10px] font-mono font-bold uppercase text-slate-500 pe-2 shrink-0">
+              {isAr ? 'أدوات المحرك المحلية:' : 'Local Engine Admin:'}
+            </span>
+            {(
+              [
+                { id: 'zip_exporter', label: isAr ? 'حزم المشروع (.ZIP)' : 'Source Exporter (.ZIP)', icon: Download },
+                { id: 'system_snapshots', label: isAr ? `نقاط الاستعادة (${snapshots.length})` : `Restore Points (${snapshots.length})`, icon: Bookmark },
+                { id: 'file_manifest', label: isAr ? 'فهرس الملفات' : `Files (${fileEntries.length})`, icon: Layers },
+                { id: 'bootstrapper', label: isAr ? 'مثبت ويندوز (.ps1)' : 'Bootstrapper (.ps1)', icon: Terminal },
+                { id: 'powershell_psm1', label: isAr ? 'موديول بنشمارك (.psm1)' : 'Module (.psm1)', icon: Cpu },
+                { id: 'git_workflow', label: isAr ? 'أوامر Git المحلية' : 'Local Git Commands', icon: GitBranch },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  data-testid={`admin-tab-${tab.id}`}
+                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-all whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'border-cyan-400 text-cyan-300 bg-slate-900/70'
+                      : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/30'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-5">
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
           
           {/* TAB 1: FULL SOURCE EXPORTER (.ZIP) */}
           {activeTab === 'zip_exporter' && (
@@ -660,7 +689,7 @@ git push -u origin main
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-mono text-slate-400">
-                  File: <code className="text-cyan-300">FNProEngine.psm1</code> ({psm1Script.split('\n').length} lines)
+                  File: <code className="text-cyan-300">Rocket-engine.psm1</code> ({psm1Script.split('\n').length} lines)
                 </span>
                 <button
                   onClick={() => copyToClipboard(psm1Script, 'psm1')}

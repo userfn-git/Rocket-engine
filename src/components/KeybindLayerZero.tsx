@@ -27,7 +27,7 @@ import {
   FolderLock,
   Settings2
 } from 'lucide-react';
-import { isTauriDesktop } from '../services/gemini';
+import { isTauriDesktop } from '../services/tauriRuntime';
 import { getMandatoryGHubScriptDir } from '../utils/ghubDirectoryConfig';
 import { EngineSettingsModal } from './EngineSettingsModal';
 import { MacroTimingVisualizer } from './MacroTimingVisualizer';
@@ -749,16 +749,16 @@ export const KeybindLayerZero: React.FC<KeybindLayerZeroProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-sm font-bold font-mono text-white uppercase tracking-wider">
-                  {isAr ? 'لوحة الماكرو العتادية وسكريبتات G-HUB المباشرة' : 'Hardware Macros & G-HUB Key-Scripts Suite'}
+                  {isAr ? 'لوحة الماكرو العتادية وسكريبتات Logitech (LGHUB) المباشرة' : 'Hardware Macros & Logitech (LGHUB) Key-Scripts Suite'}
                 </h3>
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                  1000Hz G-HUB HOOK ACTIVE
+                  1000Hz LOGITECH HOOK
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isAr
-                  ? 'تفعيل أو تعطيل سكريبتات G HUB العتادية وتشغيلها فورياً بضغطة زر أو عبر أزرار الماوس المسندة أثناء اللعب.'
-                  : 'Toggle specific Logitech G HUB key-scripts or execute instantly in-game with zero latency penalty.'}
+                  ? 'تفعيل أو تعطيل سكريبتات Logitech LGHUB العتادية (أجهزة Logitech، منفصلة عن Google GHub) وتشغيلها فورياً.'
+                  : 'Toggle specific Logitech G HUB hardware key-scripts (Logitech peripherals, distinct from Google GHub).'}
               </p>
             </div>
           </div>
@@ -768,16 +768,15 @@ export const KeybindLayerZero: React.FC<KeybindLayerZeroProps> = ({
               type="button"
               onClick={() => setShowGHubSettingsModal(true)}
               className="flex items-center gap-1.5 px-2.5 py-1 bg-[#0b1527] hover:bg-[#132442] text-amber-300 border border-amber-500/40 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer shadow-sm"
-              title={isAr ? 'تحديد مسار مجلد سكريبتات G-HUB الإلزامي' : 'Configure mandatory G-HUB scripts directory'}
+              title={isAr ? 'إعدادات Logitech وتحديد مسار مجلد LGHUB الإلزامي' : 'Configure Logitech Settings & mandatory LGHUB directory'}
             >
               <FolderLock className="w-3.5 h-3.5 text-amber-400" />
-              <span>{isAr ? 'مسار G-HUB:' : 'G-HUB Dir:'}</span>
+              <span>{isAr ? 'إعدادات Logitech:' : 'Logitech Dir:'}</span>
               <span className="text-cyan-300 font-normal max-w-[170px] truncate">{mandatoryGHubDir}</span>
               <Settings2 className="w-3 h-3 text-slate-400" />
             </button>
-            <span className="text-[11px] font-mono text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded-lg border border-emerald-500/30 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>POLL: 1.0ms</span>
+            <span className="text-[11px] font-mono text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded-lg border border-emerald-500/30">
+              POLL: 1.0ms
             </span>
           </div>
         </div>
@@ -875,7 +874,7 @@ export const KeybindLayerZero: React.FC<KeybindLayerZeroProps> = ({
                           : 'bg-slate-800 text-slate-500 border border-slate-700 hover:text-slate-300'
                       }`}
                     >
-                      {isEnabled ? (isAr ? 'مفعل G-HUB ✓' : 'G-HUB ON') : (isAr ? 'معطل' : 'DISABLED')}
+                      {isEnabled ? (isAr ? 'مفعل Logitech ✓' : 'Logitech ON') : (isAr ? 'معطل' : 'DISABLED')}
                     </button>
                   </div>
 
