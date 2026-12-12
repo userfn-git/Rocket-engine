@@ -4,7 +4,7 @@
 **Core Runtime:**  React 19 / TypeScript 5.8 / Vite / Tailwind CSS  
 **Engine Polling:** DirectInput 1000Hz (1.0ms resolution)  
 **Author:** fnprod(`fnprospace@gmail.com`)  
-**Repository:** (https://github.com/fnprod/Rocket-engine))
+**Repository:** (https://github.com/userfn-git/Rocket-engine))
 
 ---
 
@@ -61,11 +61,11 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 ```bash
 git init
-git config user.name "fnprod"
+git config user.name "userfn-git"
 git config user.email "fnprospace@gmail.com"
 git add .
 git commit -m "feat: complete FNPro Master Engine v4.2.0 Windows 11 native build"
 git branch -M main
-git remote add origin https://github.com/fnprod/Rocket-engine
+git remote add origin https://github.com/userfn-git/Rocket-engine
 git push -u origin main
 ```
